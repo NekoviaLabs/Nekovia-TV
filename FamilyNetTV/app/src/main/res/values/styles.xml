@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="FamilyNetTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:colorAccent">#C7B6FA</item>
+        <item name="android:alertDialogTheme">@style/FamilyNetDialogTheme</item>
+    </style>
+    <style name="FamilyNetDialogTheme" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">#C7B6FA</item>
+        <item name="android:textColorPrimary">#F2F4F8</item>
+        <item name="android:textColorSecondary">#D0D6E4</item>
+        <item name="android:colorBackgroundFloating">#1A222F</item>
+        <item name="android:backgroundDimAmount">0.58</item>
+    </style>
+</resources>

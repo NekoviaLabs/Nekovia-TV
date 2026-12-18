@@ -32,7 +32,7 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
     private PopupWindow dockMenu; private int movingFavorite=-1, moveConsumedKey=-1; private String movingOrder;
     private final ArrayList<Runnable> live=new ArrayList<>();
     private SharedPreferences prefs;private HaClient ha;private OnlineFeatures online;private WallpaperStore wallStore;
-    private FrameLayout root;private ImageView wallpaper;private View shade;private LinearLayout body,header,dock,quick;
+    private FrameLayout root;private TextView transientStatus;private ImageView wallpaper;private View shade;private LinearLayout body,header,dock,quick;
     private TextView clock,date,weather,weatherDesc,connection,wallInfo,syncInfo;private ScrollView settingsScroll;private String settingsFocus="";private int settingsY,renderEpoch;
     private final SettingsSync settingsSync=new SettingsSync();private final Set<String> sendingSettings=new HashSet<>();private boolean television;
     private String screen="home",status="Настройте HAOS",wallKey="";
@@ -42,6 +42,7 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
     private AlertDialog pairDialog;private Pairing.Session pairSession;private TextView pairStatus,remoteStatus;private View updateChip;private boolean downloading;private ReleaseUpdate.Info release;
     private float scale=1;private UpdateServer uploader;private AlertDialog uploadDialog;
     private final Locale ru=new Locale("ru","RU");
+    private final Runnable hideStatus=()->{if(transientStatus!=null)transientStatus.setVisibility(View.GONE);};
     private final Runnable tick=new Runnable(){@Override public void run(){if(foreground){refreshClock();refreshNetwork();checkForecast();applyIdle();checkWallpaper();flushSettings();online.refreshIfDue();online.check(installedVersion(),false,MainActivity.this::toast);ui.postDelayed(this,3000);}}};
     @Override public void onCreate(Bundle b){
         super.onCreate(b);
@@ -60,7 +61,7 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
     }
     private void immersive(){getWindow().getDecorView().setSystemUiVisibility(5894|View.SYSTEM_UI_FLAG_LAYOUT_STABLE|View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);}
     @Override protected void onResume(){super.onResume();foreground=true;immersive();userAt=SystemClock.elapsedRealtime();resetIdle();wallKey="";wallNext=0;haReadyUntil=SystemClock.elapsedRealtime()+8000;networkNext=0;if(haEnabled())ha.resume();ui.removeCallbacks(tick);ui.post(tick);}
-    @Override protected void onPause(){foreground=false;ui.removeCallbacks(tick);ha.pause();stopUpload();super.onPause();}
+    @Override protected void onPause(){foreground=false;ui.removeCallbacks(tick);ui.removeCallbacks(hideStatus);hideStatus.run();ha.pause();stopUpload();super.onPause();}
     @Override protected void onDestroy(){closePairing();pictures.shutdownNow();forecastIo.shutdownNow();online.close();ha.destroy();super.onDestroy();}
     @Override public void onWindowFocusChanged(boolean hasFocus){super.onWindowFocusChanged(hasFocus);if(hasFocus)immersive();}
     @Override public boolean dispatchTouchEvent(MotionEvent e){
@@ -187,7 +188,7 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
     private LinearLayout systemButton(String icon,String name,Runnable action){
         LinearLayout b=row();b.setGravity(Gravity.CENTER);Icons i=new Icons(this,icon);
         if(icon.equals("wifi"))netIcon=i;
-        b.addView(i,new LinearLayout.LayoutParams(u(26),u(26)));b.setContentDescription(name);b.setTooltipText(name);focus(b,14,action);return b;
+        b.addView(i,new LinearLayout.LayoutParams(u(26),u(26)));b.setContentDescription(name);focus(b,14,action);return b;
     }
     private void refreshNetwork(){
         long now=SystemClock.elapsedRealtime();if(netIcon==null||now<networkNext)return;networkNext=now+3000;
@@ -227,7 +228,7 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
             }
         }catch(RuntimeException ignored){}
         if(inputs.isEmpty()){toast("Эта прошивка не передаёт список входов. Используйте кнопку «Источник» на пульте.");return;}
-        new AlertDialog.Builder(this).setTitle("Источник сигнала").setItems(names.toArray(new String[0]),(d,w)->{
+        launcherDialog().setTitle("Источник сигнала").setItems(names.toArray(new String[0]),(d,w)->{
             TvInputInfo item=inputs.get(w);Uri uri=item.isPassthroughInput()?TvContract.buildChannelUriForPassthroughInput(item.getId()):TvContract.buildChannelsUriForInput(item.getId());
             try{startActivity(new Intent(Intent.ACTION_VIEW,uri));}
             catch(RuntimeException e){toast("Вход не открылся. Используйте кнопку «Источник» на пульте.");}
@@ -264,14 +265,14 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
         if(domain.equals("light")||domain.equals("switch")||domain.equals("fan")||domain.equals("humidifier"))ha.service(domain,ha.value(id).equals("on")?"turn_off":"turn_on",id,null);
         else controlAdvanced(id);}
     private void controlAdvanced(String id){if(!ha.isOnline()||!valid(ha.value(id))){toast("Устройство недоступно");return;}String domain=id.split("\\.")[0];
-        if(domain.equals("cover")){new AlertDialog.Builder(this).setTitle(ha.name(id)).setItems(new String[]{"Открыть","Закрыть","Остановить"},(d,w)->ha.service(domain,new String[]{"open_cover","close_cover","stop_cover"}[w],id,null)).show();return;}
+        if(domain.equals("cover")){launcherDialog().setTitle(ha.name(id)).setItems(new String[]{"Открыть","Закрыть","Остановить"},(d,w)->ha.service(domain,new String[]{"open_cover","close_cover","stop_cover"}[w],id,null)).show();return;}
         if(domain.equals("climate")){JSONObject attr=ha.attrs(id);ArrayList<String> opts=new ArrayList<>();ArrayList<Runnable> actions=new ArrayList<>();JSONArray modes=attr.optJSONArray("hvac_modes");if(modes!=null)for(int i=0;i<modes.length();i++){String mode=modes.optString(i);opts.add("Режим: "+mode);actions.add(()->ha.service("climate","set_hvac_mode",id,json("hvac_mode",mode)));}
-            double now=attr.optDouble("temperature",Double.NaN),min=attr.optDouble("min_temp",16),max=attr.optDouble("max_temp",30),step=attr.optDouble("target_temp_step",1);if(!Double.isNaN(now)&&step>0){for(int n=-1;n<=1;n+=2){double next=now+step*n;if(next>=min&&next<=max){opts.add(String.format(ru,"Температура %.1f°",next));actions.add(()->ha.service("climate","set_temperature",id,json("temperature",next)));}}}if(opts.isEmpty()){toast("Устройство не предоставляет регулировку");return;}new AlertDialog.Builder(this).setTitle(ha.name(id)).setItems(opts.toArray(new String[0]),(d,w)->actions.get(w).run()).show();return;}
-        if(domain.equals("light")){int features=ha.attrs(id).optInt("brightness",-1);ArrayList<String> names=new ArrayList<>(Arrays.asList("Включить","Выключить"));if(features>=0||ha.attrs(id).has("supported_color_modes"))for(int i:new int[]{25,50,75,100})names.add("Яркость "+i+"%");new AlertDialog.Builder(this).setTitle(ha.name(id)).setItems(names.toArray(new String[0]),(d,w)->{if(w==0||w==1)ha.service("light",w==0?"turn_on":"turn_off",id,null);else ha.service("light","turn_on",id,json("brightness_pct",(w-1)*25));}).show();return;}
-        new AlertDialog.Builder(this).setTitle(ha.name(id)).setItems(new String[]{"Включить","Выключить"},(d,w)->ha.service(domain,w==0?"turn_on":"turn_off",id,null)).show();
+            double now=attr.optDouble("temperature",Double.NaN),min=attr.optDouble("min_temp",16),max=attr.optDouble("max_temp",30),step=attr.optDouble("target_temp_step",1);if(!Double.isNaN(now)&&step>0){for(int n=-1;n<=1;n+=2){double next=now+step*n;if(next>=min&&next<=max){opts.add(String.format(ru,"Температура %.1f°",next));actions.add(()->ha.service("climate","set_temperature",id,json("temperature",next)));}}}if(opts.isEmpty()){toast("Устройство не предоставляет регулировку");return;}launcherDialog().setTitle(ha.name(id)).setItems(opts.toArray(new String[0]),(d,w)->actions.get(w).run()).show();return;}
+        if(domain.equals("light")){int features=ha.attrs(id).optInt("brightness",-1);ArrayList<String> names=new ArrayList<>(Arrays.asList("Включить","Выключить"));if(features>=0||ha.attrs(id).has("supported_color_modes"))for(int i:new int[]{25,50,75,100})names.add("Яркость "+i+"%");launcherDialog().setTitle(ha.name(id)).setItems(names.toArray(new String[0]),(d,w)->{if(w==0||w==1)ha.service("light",w==0?"turn_on":"turn_off",id,null);else ha.service("light","turn_on",id,json("brightness_pct",(w-1)*25));}).show();return;}
+        launcherDialog().setTitle(ha.name(id)).setItems(new String[]{"Включить","Выключить"},(d,w)->ha.service(domain,w==0?"turn_on":"turn_off",id,null)).show();
     }
     private JSONObject json(String key,Object val){try{return new JSONObject().put(key,val);}catch(Exception e){return new JSONObject();}}
-    private void confirmLightsOff(){new AlertDialog.Builder(this).setTitle("Выключить освещение?").setMessage("Только привязанные светильники и выключатели, отмеченные как освещение.").setNegativeButton("Отмена",null).setPositiveButton("Выключить",(d,w)->{String configured=prefs.getString("scene_off","");if(valid(configured)){runConfigured("off");return;}List<String> lights=new ArrayList<>();for(String id:allRoomDevices())if(id.startsWith("light."))lights.add(id);if(lights.isEmpty()){toast("Настройте сценарий выключения света");return;}for(String id:lights)if(ha.value(id).equals("on"))ha.service("light","turn_off",id,null);}).show();}
+    private void confirmLightsOff(){launcherDialog().setTitle("Выключить освещение?").setMessage("Только привязанные светильники и выключатели, отмеченные как освещение.").setNegativeButton("Отмена",null).setPositiveButton("Выключить",(d,w)->{String configured=prefs.getString("scene_off","");if(valid(configured)){runConfigured("off");return;}List<String> lights=new ArrayList<>();for(String id:allRoomDevices())if(id.startsWith("light."))lights.add(id);if(lights.isEmpty()){toast("Настройте сценарий выключения света");return;}for(String id:lights)if(ha.value(id).equals("on"))ha.service("light","turn_off",id,null);}).show();}
     private void runConfigured(String kind){String eid=prefs.getString("scene_"+kind,"");if(eid.startsWith("scene.")||eid.startsWith("script.")){ha.service(eid.split("\\.")[0],"turn_on",eid,null);}else toast("Привяжите сценарий в настройках HAOS");}
     private void editRoom(int idx){String existing=String.join(",",roomEntities(idx));edit("Устройства: "+ROOMS[idx],"entity_id через запятую",existing,false,v->{prefs.edit().putString("room_"+idx,v).apply();writeHelper("input_text.fntv_room_"+ROOM_KEYS[idx],v);render();});}
 
@@ -284,11 +285,11 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
     private void renderApps(){heading("Все приложения");LinearLayout list=column();ScrollView scroll=new ScrollView(this);scroll.addView(list);List<App> apps=installed();LinearLayout r=row();int cur=0;
         LinearLayout settings=tile("settings","Настройки",null,()->go("settings"),false);addWeight(r,settings,u(110),6);cur++;
         for(App a:apps){LinearLayout t=tile("apps",a.name,null,()->launch(a.pkg),false);
-            try{android.graphics.drawable.Drawable icon=a.info.loadIcon(getPackageManager());if(icon!=null){ImageView image=new ImageView(this);image.setScaleType(ImageView.ScaleType.FIT_CENTER);image.setImageDrawable(icon);image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);t.removeViewAt(0);t.addView(image,0,new LinearLayout.LayoutParams(u(52),u(52)));}}catch(RuntimeException ignored){}t.setOnLongClickListener(v->{new AlertDialog.Builder(this).setTitle(a.name).setItems(new String[]{"Закрепить в нижнем меню","О приложении"},(d,w)->{if(w==0)assignFavorite(a);else appDetails(a.pkg);}).show();return true;});addWeight(r,t,u(110),6);cur++;if(cur==5){list.addView(r);spacer(list,10);r=row();cur=0;}}
+            try{android.graphics.drawable.Drawable icon=a.info.loadIcon(getPackageManager());if(icon!=null){ImageView image=new ImageView(this);image.setScaleType(ImageView.ScaleType.FIT_CENTER);image.setImageDrawable(icon);image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);t.removeViewAt(0);t.addView(image,0,new LinearLayout.LayoutParams(u(52),u(52)));}}catch(RuntimeException ignored){}t.setOnLongClickListener(v->{launcherDialog().setTitle(a.name).setItems(new String[]{"Закрепить в нижнем меню","О приложении"},(d,w)->{if(w==0)assignFavorite(a);else appDetails(a.pkg);}).show();return true;});addWeight(r,t,u(110),6);cur++;if(cur==5){list.addView(r);spacer(list,10);r=row();cur=0;}}
         if(cur>0){while(cur++<5)addWeight(r,new View(this),u(110),6);list.addView(r);}body.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));}
-    private void assignFavorite(App a){new AlertDialog.Builder(this).setTitle("Закрепить "+a.name).setItems(new String[]{"Слот 1","Слот 2","Слот 3","Слот 4"},(d,w)->saveFavorite(favoriteOrder().charAt(w)-'0',a)).show();}
+    private void assignFavorite(App a){launcherDialog().setTitle("Закрепить "+a.name).setItems(new String[]{"Слот 1","Слот 2","Слот 3","Слот 4"},(d,w)->saveFavorite(favoriteOrder().charAt(w)-'0',a)).show();}
     private void saveFavorite(int index,App a){prefs.edit().putString("fav_pkg_"+index,a.pkg).putString("fav_label_"+index,a.name).apply();writeHelper("input_text.fntv_favorite_"+(index+1),a.pkg);toast("Добавлено в избранное");if(screen.equals("home")){dockFocus=index;render();}}
-    private void chooseFavorite(int index){List<App> apps=installed();if(apps.isEmpty()){toast("Нет приложений");return;}String[] labels=new String[apps.size()];for(int i=0;i<apps.size();i++)labels[i]=apps.get(i).name;new AlertDialog.Builder(this).setTitle("Выбрать приложение").setItems(labels,(d,w)->{saveFavorite(index,apps.get(w));}).show();}
+    private void chooseFavorite(int index){List<App> apps=installed();if(apps.isEmpty()){toast("Нет приложений");return;}String[] labels=new String[apps.size()];for(int i=0;i<apps.size();i++)labels[i]=apps.get(i).name;launcherDialog().setTitle("Выбрать приложение").setItems(labels,(d,w)->{saveFavorite(index,apps.get(w));}).show();}
     private String favoritePackage(int n){return prefs.getString("fav_pkg_"+n,new String[]{"com.google.android.youtube.tv","","","app.alextran.immich"}[n]);}
     private void launchFavorite(int n){String pkg=favoritePackage(n);if(pkg.isEmpty()||!launch(pkg))chooseFavorite(n);}
     private App findApp(String pkg){if(pkg.isEmpty())return null;for(App a:installed())if(a.pkg.equals(pkg))return a;return null;}
@@ -322,8 +323,7 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
         DockMenuPlacement geometry=DockMenuPlacement.near(root.getWidth(),root.getHeight(),x,y,anchor.getWidth(),anchor.getHeight(),targetWidth,4*itemHeight+2*padding,gap);
         LinearLayout panel=column();
         panel.setPadding(padding,padding,padding,padding);
-        GradientDrawable shell=new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{0xff202938,0xff141a28});
-        shell.setCornerRadius(u(20));shell.setStroke(u(1),0xff667083);panel.setBackground(shell);
+        panel.setBackground(LauncherDialog.surface(scale));
         panel.setClipToOutline(true);
         ScrollView scroll=new ScrollView(this);
         scroll.setVerticalScrollBarEnabled(false);
@@ -389,7 +389,7 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
         dockFocus=n;
         String saved=favoriteOrder();
         if(!television){
-            new AlertDialog.Builder(this).setTitle("Место в нижнем меню")
+            launcherDialog().setTitle("Место в нижнем меню")
                 .setSingleChoiceItems(new String[]{"1","2","3","4"},DockOrder.indexOf(saved,n),(d,w)->{
                     prefs.edit().putString("dock_order",DockOrder.moveTo(saved,n,w)).apply();
                     d.dismiss();render();
@@ -407,7 +407,7 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
         String[] keys={"auto","original","yt","kp","wink","okko","ivi","vk","movie","tv","photo","music","web","settings","home","apps"};
         String[] names={"Автоматически (минималистичная)","Оригинальная иконка приложения","YouTube","Кинопоиск","Wink","Okko","Иви","VK Видео","Кино","ТВ","Фото","Музыка","Браузер","Настройки","Дом","Приложения"};
         LinearLayout page=column();ScrollView scroll=new ScrollView(this);scroll.addView(page);
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Иконка кнопки").setView(scroll).setNegativeButton("Отмена",null).create();
+        AlertDialog dialog=launcherDialog().setTitle("Иконка кнопки").setView(scroll).setNegativeButton("Отмена",null).create();
         for(int i=0;i<names.length;i++){final String key=keys[i];LinearLayout r=chip(i==0?"apps":i==1?"photo":key,names[i],()->{
             prefs.edit().putString("fav_icon_"+n,key).apply();dockFocus=n;dialog.dismiss();render();
         });page.addView(r,new LinearLayout.LayoutParams(-1,u(53)));}
@@ -416,11 +416,11 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
     private boolean launch(String pkg){try{PackageManager pm=getPackageManager();Intent i=pm.getLeanbackLaunchIntentForPackage(pkg);if(i==null)i=pm.getLaunchIntentForPackage(pkg);if(i==null)return false;i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);startActivity(i);return true;}catch(Exception e){toast("Не удалось запустить приложение");return false;}}
 
     private interface Accept{void set(String value);}
-    private void edit(String title,String hint,String value,boolean secret,Accept a){EditText e=new EditText(this);e.setSingleLine(!title.startsWith("Устройства"));e.setHint(hint);e.setText(value);e.setInputType(secret?InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD:InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);e.setSelection(e.length());new AlertDialog.Builder(this).setTitle(title).setView(e).setNegativeButton("Отмена",null).setPositiveButton("Сохранить",(d,w)->a.set(e.getText().toString().trim())).show();}
+    private void edit(String title,String hint,String value,boolean secret,Accept a){EditText e=new EditText(this);e.setSingleLine(!title.startsWith("Устройства"));e.setHint(hint);e.setText(value);e.setInputType(secret?InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD:InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);e.setSelection(e.length());launcherDialog().setTitle(title).setView(e).setNegativeButton("Отмена",null).setPositiveButton("Сохранить",(d,w)->a.set(e.getText().toString().trim())).show();}
     private TextView option(LinearLayout list,String name,String value,Runnable action){LinearLayout r=row();r.setTag("setting:"+name);r.setPadding(u(20),u(9),u(20),u(9));TextView title=label(name,23,true);title.setMaxLines(2);title.setEllipsize(android.text.TextUtils.TruncateAt.END);r.addView(title,new LinearLayout.LayoutParams(0,-2,56));TextView text=label(value+"  ›",19,false);text.setMaxLines(2);text.setEllipsize(android.text.TextUtils.TruncateAt.END);text.setGravity(Gravity.RIGHT|Gravity.CENTER_VERTICAL);LinearLayout.LayoutParams vp=new LinearLayout.LayoutParams(0,-2,44);vp.leftMargin=u(12);r.addView(text,vp);focus(r,17,action);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,u(76));lp.leftMargin=u(5);lp.rightMargin=u(5);lp.topMargin=u(4);lp.bottomMargin=u(7);list.addView(r,lp);return text;}
-    private void chooseInt(String name,String key,String helper,int[] values,String unit,int def){String[] str=new String[values.length];for(int i=0;i<values.length;i++)str[i]=values[i]+unit;new AlertDialog.Builder(this).setTitle(name).setItems(str,(d,w)->{prefs.edit().putInt(key,values[w]).apply();writeHelper("input_number."+helper,values[w]);render();}).show();}
+    private void chooseInt(String name,String key,String helper,int[] values,String unit,int def){String[] str=new String[values.length];for(int i=0;i<values.length;i++)str[i]=values[i]+unit;launcherDialog().setTitle(name).setItems(str,(d,w)->{prefs.edit().putInt(key,values[w]).apply();writeHelper("input_number."+helper,values[w]);render();}).show();}
     private void chooseOption(LinearLayout list,String name,String key,String helper,String[] options){
-        option(list,name,prefs.getString(key,options[0]),()->new AlertDialog.Builder(this).setTitle(name).setItems(options,(d,w)->{prefs.edit().putString(key,options[w]).apply();writeHelper("input_select.fntv_"+helper,options[w]);wallKey="";wallNext=0;render();}).show());
+        option(list,name,prefs.getString(key,options[0]),()->launcherDialog().setTitle(name).setItems(options,(d,w)->{prefs.edit().putString(key,options[w]).apply();writeHelper("input_select.fntv_"+helper,options[w]);wallKey="";wallNext=0;render();}).show());
     }
     private void renderSettings(){
         heading("Настройки FamilyNet TV");ScrollView scroll=new ScrollView(this);settingsScroll=scroll;scroll.setClipToPadding(false);scroll.setPadding(u(5),u(4),u(5),u(8));LinearLayout l=column();l.setClipChildren(false);l.setClipToPadding(false);scroll.addView(l);
@@ -430,10 +430,8 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
             if(enable&&foreground)ha.resume();else{ha.pause();settingsSync.clear();status="Функции HAOS выключены";}
             resetForecast();render();
         });
-        option(l,"Место для интернет-погоды",prefs.getString("weather_coords","").isEmpty()?"Не настроено":prefs.getString("weather_coords",""),()->edit("Координаты для прогноза","Широта, долгота",prefs.getString("weather_coords",""),false,v->{
-            try{WeatherSource.coords(v);prefs.edit().putString("weather_coords",v).apply();resetForecast();render();}
-            catch(IllegalArgumentException e){toast("Введите широту и долготу через запятую");}
-        }));
+        String coords=prefs.getString("weather_coords",""),place=prefs.getString("weather_place","");
+        option(l,"Место для интернет-погоды",!place.isEmpty()?place:coords.isEmpty()?"Не настроено":coords,this::chooseWeatherPlace);
         if(haEnabled())addHomeAssistantSettings(l);
         option(l,"Прозрачность карточек",prefs.getInt("opacity",75)+"%",()->chooseInt("Непрозрачность","opacity","fntv_opacity",new int[]{25,40,55,75,90,100},"%",75));
         option(l,"Размер карточек",prefs.getInt("size",100)+"%",()->chooseInt("Размер","size","fntv_size",new int[]{75,85,100,110,120},"%",100));
@@ -456,7 +454,7 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
     }
     private void addHomeAssistantSettings(LinearLayout l){
         String[] weatherModes={WeatherSource.FALLBACK,WeatherSource.HA,WeatherSource.INTERNET};
-        option(l,"Источник погоды",weatherMode(),()->new AlertDialog.Builder(this).setTitle("Источник погоды").setItems(weatherModes,(d,w)->{
+        option(l,"Источник погоды",weatherMode(),()->launcherDialog().setTitle("Источник погоды").setItems(weatherModes,(d,w)->{
             if(haEnabled())prefs.edit().putString("weather_mode",weatherModes[w]).apply();resetForecast();render();
         }).show());
         option(l,"Подключить HAOS по QR",online.paired()?"Подключено":"Подключить",this::beginPairing);
@@ -474,7 +472,7 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
         String[] kinds={"cinema","night","off","intercom"};String[] sceneNames={"Кино","Ночь","Выключить свет","Домофон"};
         for(int i=0;i<kinds.length;i++){String key=kinds[i],name=sceneNames[i],helper="input_text.fntv_scene_"+key;String current=prefs.getString("scene_"+key,"");option(l,"Сценарий: "+name,current.isEmpty()?"Не настроен":current,()->edit("Сценарий: "+name,"scene.example / script.example",current,false,v->{if(!v.isEmpty()&&!v.matches("(scene|script)\\.[a-z0-9_]+")){toast("Укажите scene или script");return;}prefs.edit().putString("scene_"+key,v).apply();writeHelper(helper,v);render();}));}
         option(l,"Media player телевизора",prefs.getString("tv_entity","").isEmpty()?"Не настроен":prefs.getString("tv_entity",""),()->edit("Media player телевизора","media_player.example",prefs.getString("tv_entity",""),false,v->{if(!v.isEmpty()&&!v.matches("media_player\\.[a-z0-9_]+")){toast("Укажите media_player.*");return;}prefs.edit().putString("tv_entity",v).apply();writeHelper("input_text.fntv_tv",v);render();}));
-        option(l,"Выключать ТВ по таймеру",prefs.getBoolean("auto_standby",false)?"Да":"Нет",()->{boolean enable=!prefs.getBoolean("auto_standby",false);Runnable set=()->{prefs.edit().putBoolean("auto_standby",enable).apply();writeHelper("input_boolean.fntv_auto_standby",enable);render();};if(enable)new AlertDialog.Builder(this).setTitle("Автовыключение").setMessage("Телевизор может выключиться по истечении таймера. Проверьте media_player в HAOS.").setNegativeButton("Отмена",null).setPositiveButton("Включить",(d,w)->set.run()).show();else set.run();});
+        option(l,"Выключать ТВ по таймеру",prefs.getBoolean("auto_standby",false)?"Да":"Нет",()->{boolean enable=!prefs.getBoolean("auto_standby",false);Runnable set=()->{prefs.edit().putBoolean("auto_standby",enable).apply();writeHelper("input_boolean.fntv_auto_standby",enable);render();};if(enable)launcherDialog().setTitle("Автовыключение").setMessage("Телевизор может выключиться по истечении таймера. Проверьте media_player в HAOS.").setNegativeButton("Отмена",null).setPositiveButton("Включить",(d,w)->set.run()).show();else set.run();});
     }
     private static final String[] SYNC_HELPERS={"input_number.fntv_opacity","input_number.fntv_size","input_number.fntv_hide","input_number.fntv_dim","input_number.fntv_sleep","input_select.fntv_wallpaper","input_select.fntv_wallpaper_source","input_select.fntv_wallpaper_season","input_select.fntv_wallpaper_time","input_select.fntv_wallpaper_weather","input_text.fntv_favorite_1","input_text.fntv_favorite_2","input_text.fntv_favorite_3","input_text.fntv_favorite_4","input_text.fntv_room_living","input_text.fntv_room_kitchen","input_text.fntv_room_bedroom","input_text.fntv_room_kids","input_text.fntv_room_hall","input_text.fntv_room_bath","input_text.fntv_weather","input_text.fntv_tv","input_text.fntv_scene_cinema","input_text.fntv_scene_night","input_text.fntv_scene_off","input_text.fntv_scene_intercom","input_boolean.fntv_auto_standby"};
     private String syncSummary(){if(!prefs.getBoolean("sync",true))return "Только ТВ";int found=0;for(String id:SYNC_HELPERS)if(ha.state(id)!=null)found++;if(!ha.isOnline())return settingsSync.size()>0?"Нет связи · ожидают "+settingsSync.size():status;if(settingsSync.size()>0)return "Ожидают подтверждения: "+settingsSync.size();return found+" / "+SYNC_HELPERS.length+(found==SYNC_HELPERS.length?" · готовы":" · нет помощников");}
@@ -521,8 +519,78 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
     @Override public void onStates(Set<String> ids){if(!haEnabled())return;flushSettings();boolean delta=syncFromHa(ids);if((firstFetch||delta)&&(screen.equals("home")||screen.equals("house")||screen.equals("settings")||screen.startsWith("room:")||screen.equals("lights")||screen.equals("climate"))){firstFetch=false;render();}else refreshLive();refreshClock();checkWallpaper();refreshSyncUi();}
     @Override public void onCommand(boolean ok,String message){if(!ok)toast(message);}
     private void refreshLive(){for(Runnable r:new ArrayList<>(live)){try{r.run();}catch(Exception ignored){}}}
-    private void toast(String message){Toast.makeText(this,message,Toast.LENGTH_SHORT).show();}
+    private AlertDialog.Builder launcherDialog(){return new LauncherDialog(this,scale);}
+    private void toast(String message){
+        if(Looper.myLooper()!=Looper.getMainLooper()){ui.post(()->toast(message));return;}
+        if(root==null||!foreground||isDestroyed())return;
+        if(transientStatus==null){
+            transientStatus=label("",19,true);
+            transientStatus.setGravity(Gravity.CENTER);
+            transientStatus.setPadding(u(20),u(11),u(20),u(11));
+            transientStatus.setBackground(LauncherDialog.surface(scale));
+            transientStatus.setElevation(u(10));
+            transientStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);
+            lp.bottomMargin=u(18);root.addView(transientStatus,lp);
+        }
+        transientStatus.setMaxWidth(Math.max(u(170),root.getWidth()*3/4));
+        transientStatus.setText(message);
+        transientStatus.setVisibility(View.VISIBLE);
+        ui.removeCallbacks(hideStatus);ui.postDelayed(hideStatus,2800);
+    }
     private String weatherId(){String conf=prefs.getString("weather_entity","");if(conf.startsWith("weather.")&&ha.state(conf)!=null)return conf;for(String id:ha.states.keySet())if(id.startsWith("weather.")&&valid(ha.value(id)))return id;return "";}
+    private void chooseWeatherPlace(){
+        launcherDialog().setTitle("Место для погоды").setItems(
+            new String[]{"Найти город или посёлок","Ввести координаты"},(d,w)->{
+                if(w==0){weatherPlaceQuery();return;}
+                edit("Координаты для прогноза","Широта, долгота",prefs.getString("weather_coords",""),false,v->{
+                    try{WeatherSource.coords(v);setWeatherPlace(v,"");}
+                    catch(IllegalArgumentException e){toast("Введите широту и долготу через запятую");}
+                });
+            }).show();
+    }
+    private void weatherPlaceQuery(){
+        EditText city=new EditText(this);
+        city.setSingleLine(true);city.setHint("Например, Люберцы");
+        city.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_CAP_WORDS);
+        city.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(80)});
+        LinearLayout form=column();form.setPadding(u(24),u(8),u(24),u(8));form.addView(city,new LinearLayout.LayoutParams(-1,-2));
+        AlertDialog dialog=launcherDialog().setTitle("Город или посёлок").setView(form)
+            .setNegativeButton("Отмена",null).setPositiveButton("Найти",null).create();
+        dialog.show();
+        View.OnClickListener submit=v->{
+            try{String query=WeatherPlaces.query(city.getText().toString());dialog.dismiss();searchWeatherPlace(query);}
+            catch(IllegalArgumentException e){city.setError("Введите не менее двух символов");}
+        };
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(submit);
+        city.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+        city.setOnEditorActionListener((v,id,event)->{if(id==android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH){submit.onClick(v);return true;}return false;});
+    }
+    private void searchWeatherPlace(String query){
+        AlertDialog progress=launcherDialog().setTitle("Ищу населённый пункт").setMessage(query)
+            .setNegativeButton("Отмена",null).show();
+        forecastIo.execute(()->{
+            List<WeatherPlaces.Place> found=null;
+            try{found=WeatherPlaces.search(query);}catch(Exception ignored){}
+            final List<WeatherPlaces.Place> result=found;
+            ui.post(()->{
+                if(!progress.isShowing()||isDestroyed())return;
+                progress.dismiss();
+                if(!foreground)return;
+                if(result==null){toast("Не удалось выполнить поиск. Проверьте интернет или введите координаты.");return;}
+                if(result.isEmpty()){toast("Ничего не найдено. Попробуйте добавить регион.");return;}
+                String[] names=new String[result.size()];
+                for(int n=0;n<names.length;n++)names[n]=result.get(n).label;
+                launcherDialog().setTitle("Выберите населённый пункт").setItems(names,(d,w)->{
+                    WeatherPlaces.Place match=result.get(w);setWeatherPlace(match.coords,match.label);
+                }).setNegativeButton("Отмена",null).show();
+            });
+        });
+    }
+    private void setWeatherPlace(String coords,String place){
+        prefs.edit().putString("weather_coords",coords).putString("weather_place",place).apply();
+        resetForecast();render();if(foreground)checkForecast();
+    }
     private boolean haEnabled(){return prefs.getBoolean("ha_enabled",false);}
     private String weatherMode(){return WeatherSource.mode(haEnabled(),prefs.getString("weather_mode",WeatherSource.FALLBACK));}
     private WeatherSource.Sample haWeather(){
@@ -553,7 +621,7 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
         return value!=null?value:weatherCache;
     }
     private void openWeatherCredit(){
-        new AlertDialog.Builder(this).setTitle("Прогноз Open-Meteo").setMessage("open-meteo.com · CC BY 4.0\nТемпература округлена, обозначения погоды переведены.")
+        launcherDialog().setTitle("Прогноз Open-Meteo").setMessage("open-meteo.com · CC BY 4.0\nТемпература округлена, обозначения погоды переведены.")
             .setNegativeButton("Закрыть",null).setPositiveButton("Открыть сайт",(d,w)->{
                 try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://open-meteo.com/en/license")));}
                 catch(RuntimeException e){toast("open-meteo.com/en/license");}
@@ -613,7 +681,7 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
         brand.setContentDescription("Утверждённый логотип экосистемы FamilyNet");
         String version="";
         try{version=getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception ignored){}
-        android.app.Dialog dialog=new AlertDialog.Builder(this).setTitle("FamilyNet TV "+version)
+        android.app.Dialog dialog=launcherDialog().setTitle("FamilyNet TV "+version)
             .setView(brand).setPositiveButton("Закрыть",null).create();
         dialog.show();
     }
@@ -631,7 +699,7 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
         if(remoteStatus!=null)remoteStatus.setText((downloading?"Загрузка…":release==null?"Проверить":release.name)+"  ›");
     }
     private void beginPairing(){
-        new AlertDialog.Builder(this).setTitle("Подключить HAOS по QR")
+        launcherDialog().setTitle("Подключить HAOS по QR")
             .setItems(new String[]{"Дома · локальный HTTPS","Из интернета · внешний HTTPS"},(d,w)->{
                 String known=prefs.getString("pair_origin",DEFAULT_PAIR_URL);
                 String external=prefs.getString("pair_public",known.isEmpty()&&haOrigin().startsWith("https://")?haOrigin():known);
@@ -649,7 +717,7 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
         page.addView(code,new LinearLayout.LayoutParams(u(240),u(240)));code.setVisibility(View.GONE);
         pairStatus=label("Связываюсь с Home Assistant…",19,false);pairStatus.setGravity(Gravity.CENTER);
         page.addView(pairStatus,new LinearLayout.LayoutParams(-1,-2));
-        AlertDialog.Builder builder=new AlertDialog.Builder(this).setTitle("Подключение FamilyNet TV").setView(page)
+        AlertDialog.Builder builder=launcherDialog().setTitle("Подключение FamilyNet TV").setView(page)
             .setNegativeButton("Отмена",null);
         if(!television)builder.setNeutralButton("Открыть вход",null);
         AlertDialog dialog=builder.create();
@@ -716,7 +784,7 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
         if(session!=null&&!online.io.isShutdown())online.io.execute(session::discardPending);
     }
     private void detachPairing(){
-        new AlertDialog.Builder(this).setTitle("Отключить Home Assistant?").setMessage("Настройки телевизора сохранятся, синхронизация остановится.")
+        launcherDialog().setTitle("Отключить Home Assistant?").setMessage("Настройки телевизора сохранятся, синхронизация остановится.")
             .setNegativeButton("Отмена",null).setPositiveButton("Отключить",(d,w)->{
                 String old=Secrets.read(prefs,REFRESH),base=haOrigin();
                 Secrets.write(prefs,REFRESH,"");settingsSync.clear();configureOnline(null);render();
@@ -726,7 +794,7 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
     private void downloadUpdate(){
         if(downloading||release==null||uploader!=null)return;
         if(!getPackageManager().canRequestPackageInstalls()){
-            new AlertDialog.Builder(this).setTitle("Разрешение обновления").setMessage("Разрешите FamilyNet TV устанавливать приложения, затем нажмите «Обновить» ещё раз.")
+            launcherDialog().setTitle("Разрешение обновления").setMessage("Разрешите FamilyNet TV устанавливать приложения, затем нажмите «Обновить» ещё раз.")
                 .setNegativeButton("Отмена",null).setPositiveButton("Открыть настройки",(d,w)->{
                     try{startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+getPackageName())));}
                     catch(Exception e){toast("Откройте настройки безопасности Google TV");}
@@ -750,11 +818,11 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
         if(downloading){toast("Загружается обновление с сервера");return;}
         if(uploader!=null){stopUpload();}
         if(Build.VERSION.SDK_INT>=26&&!getPackageManager().canRequestPackageInstalls()){
-            new AlertDialog.Builder(this).setTitle("Разрешение обновления").setMessage("Включите установку неизвестных приложений для FamilyNet TV. Затем снова откройте «Обновить APK».").setNegativeButton("Отмена",null).setPositiveButton("Открыть настройки",(d,w)->{try{startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+getPackageName())));}catch(Exception e){toast("Разрешите в настройках Google TV");}}).show();return;}
-        TextView info=label("Подготовка локальной загрузки…",22,false);info.setPadding(u(30),u(26),u(30),u(26));uploadDialog=new AlertDialog.Builder(this).setTitle("Обновление FamilyNet TV").setView(info).setNegativeButton("Закрыть",(d,w)->stopUpload()).create();uploadDialog.setOnDismissListener(d->stopUpload());uploadDialog.show();
+            launcherDialog().setTitle("Разрешение обновления").setMessage("Включите установку неизвестных приложений для FamilyNet TV. Затем снова откройте «Обновить APK».").setNegativeButton("Отмена",null).setPositiveButton("Открыть настройки",(d,w)->{try{startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+getPackageName())));}catch(Exception e){toast("Разрешите в настройках Google TV");}}).show();return;}
+        TextView info=label("Подготовка локальной загрузки…",22,false);info.setPadding(u(30),u(26),u(30),u(26));uploadDialog=launcherDialog().setTitle("Обновление FamilyNet TV").setView(info).setNegativeButton("Закрыть",(d,w)->stopUpload()).create();uploadDialog.setOnDismissListener(d->stopUpload());uploadDialog.show();
         uploader=new UpdateServer(this,new UpdateServer.Listener(){
             @Override public void ready(String url,String pin){info.setText("Откройте на ПК или телефоне в домашней сети:\n\n"+url+"\n\nPIN: "+pin+"\n\nВыберите новый подписанный APK. Режим открыт 5 минут.");}
-            @Override public void received(String version){if(uploadDialog!=null){uploadDialog.setOnDismissListener(null);uploadDialog.dismiss();uploadDialog=null;}stopUpload();new AlertDialog.Builder(MainActivity.this).setTitle("Новая версия "+version).setMessage("APK прошёл проверку имени, версии и подписи. Установить обновление?").setNegativeButton("Отмена",null).setPositiveButton("Установить",(d,w)->installUpdate()).show();}
+            @Override public void received(String version){if(uploadDialog!=null){uploadDialog.setOnDismissListener(null);uploadDialog.dismiss();uploadDialog=null;}stopUpload();launcherDialog().setTitle("Новая версия "+version).setMessage("APK прошёл проверку имени, версии и подписи. Установить обновление?").setNegativeButton("Отмена",null).setPositiveButton("Установить",(d,w)->installUpdate()).show();}
             @Override public void failed(String reason){info.setText(reason);}
         });uploader.start();
     }

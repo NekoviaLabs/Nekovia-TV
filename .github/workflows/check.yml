@@ -1,7 +1,7 @@
 name: Verify Android build
 on:
   push:
-    branches: [main, experiment/github-updates]
+    branches: [main, experiment/launcher-dialogs]
   pull_request:
 permissions:
   contents: read
@@ -28,9 +28,9 @@ jobs:
           mkdir -p /tmp/fntv-tests
           j="${ANDROID_HOME}/platforms/android-35/android.jar"
           javac -encoding UTF-8 -cp "$j" -d /tmp/fntv-tests \
-            FamilyNetTV/app/src/main/java/ru/familynet/tv/{HomeViewport,DockOrder,DockMenuPlacement,WeatherSource,GithubReleasePolicy}.java \
-            FamilyNetTV/tests/{HomeViewportTest,DockOrderTest,DockMenuPlacementTest,WeatherSourceTest,GithubReleasePolicyTest}.java
-          for test in HomeViewportTest DockOrderTest DockMenuPlacementTest WeatherSourceTest GithubReleasePolicyTest; do
+            FamilyNetTV/app/src/main/java/ru/familynet/tv/{HomeViewport,DockOrder,DockMenuPlacement,WeatherSource,GithubReleasePolicy,WeatherPlaces}.java \
+            FamilyNetTV/tests/{HomeViewportTest,DockOrderTest,DockMenuPlacementTest,WeatherSourceTest,GithubReleasePolicyTest,WeatherPlacesTest}.java
+          for test in HomeViewportTest DockOrderTest DockMenuPlacementTest WeatherSourceTest GithubReleasePolicyTest WeatherPlacesTest; do
             java -cp "/tmp/fntv-tests:$j" "ru.familynet.tv.$test"
           done
       - name: Compile unsigned APK
