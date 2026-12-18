@@ -1,0 +1,9 @@
+FamilyNetTV/build/
+FamilyNetTV/deps/
+*.apk
+*.aab
+*.jks
+*.keystore
+*.p12
+*.env
+__pycache__/

@@ -1,0 +1,37 @@
+name: Verify Android build
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools"
+      - name: Install Android SDK
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Test Home Assistant and wallpaper policy
+        run: |
+          PYTHONDONTWRITEBYTECODE=1 python3 FamilyNetTV/tests/test_ha_bridge.py
+          bash FamilyNetTV/tools/test-wallpapers.sh
+      - name: Test phone, dock and weather logic
+        run: |
+          mkdir -p /tmp/fntv-tests
+          j="${ANDROID_HOME}/platforms/android-35/android.jar"
+          javac -encoding UTF-8 -cp "$j" -d /tmp/fntv-tests \
+            FamilyNetTV/app/src/main/java/ru/familynet/tv/{HomeViewport,DockOrder,DockMenuPlacement,WeatherSource}.java \
+            FamilyNetTV/tests/{HomeViewportTest,DockOrderTest,DockMenuPlacementTest,WeatherSourceTest}.java
+          for test in HomeViewportTest DockOrderTest DockMenuPlacementTest WeatherSourceTest; do
+            java -cp "/tmp/fntv-tests:$j" "ru.familynet.tv.$test"
+          done
+      - name: Compile unsigned APK
+        run: bash FamilyNetTV/tools/build.sh
