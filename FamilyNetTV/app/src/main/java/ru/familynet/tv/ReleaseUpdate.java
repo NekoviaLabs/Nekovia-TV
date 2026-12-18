@@ -3,54 +3,105 @@ package ru.familynet.tv;
 import android.content.Context;
 import java.io.*;
 import java.net.HttpURLConnection;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Locale;
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 final class ReleaseUpdate {
-    private static final String API = "/api/familynet_tv/releases/";
-
+    private static final int MAX_METADATA=128*1024;
     static final class Info {
-        final long code, id;
+        final long code;
         final int size;
         final String name, hash;
-        Info(JSONObject json) throws Exception {
-            code=json.getLong("version_code"); id=json.getLong("asset_id"); size=json.getInt("size");
-            name=json.getString("version_name"); hash=json.getString("sha256");
-            if (id<=0 || code<=0 || size<=0 || size>UpdateServer.MAX_BYTES
-                    || !name.matches("[0-9]+\\.[0-9]+\\.[0-9]+-b[0-9]+") || !hash.matches("[a-f0-9]{64}")) throw new IOException();
+        final URI url;
+        Info(long code,int size,String name,String hash,URI url){
+            this.code=code;this.size=size;this.name=name;this.hash=hash;this.url=url;
         }
     }
 
-    static Info check(String origin, String access, long installed) throws Exception {
-        Info info = new Info(RemoteHttp.json(origin, API+"latest", access, null, null));
-        return info.code > installed ? info : null;
+    private static HttpURLConnection open(URI uri,int readTimeout) throws IOException {
+        HttpURLConnection c=(HttpURLConnection)uri.toURL().openConnection();
+        c.setInstanceFollowRedirects(false);
+        c.setConnectTimeout(6000);c.setReadTimeout(readTimeout);c.setUseCaches(false);
+        c.setRequestProperty("User-Agent","FamilyNet-TV");
+        return c;
+    }
+    static Info check(long installed) throws Exception {
+        HttpURLConnection c=open(URI.create(GithubReleasePolicy.LATEST),9000);
+        JSONObject release;
+        try{
+            c.setRequestProperty("Accept","application/vnd.github+json");
+            int status=c.getResponseCode();
+            if(status!=200)throw new RemoteHttp.Status(status);
+            if(c.getContentLengthLong()>MAX_METADATA)throw new IOException("Release metadata too large");
+            try(InputStream in=c.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){
+                byte[] buf=new byte[4096];
+                for(int n;(n=in.read(buf))!=-1;){if(n+out.size()>MAX_METADATA)throw new IOException();out.write(buf,0,n);}
+                release=new JSONObject(new String(out.toByteArray(),StandardCharsets.UTF_8));
+            }
+        }finally{c.disconnect();}
+        if(release.optBoolean("draft",true)||release.optBoolean("prerelease",true))throw new IOException("Not a stable release");
+        String tag=release.getString("tag_name"), name=GithubReleasePolicy.name(tag);
+        long code=GithubReleasePolicy.code(release.optString("body"));
+        if(code<=installed)return null;
+        JSONArray assets=release.getJSONArray("assets");
+        Info result=null;
+        for(int i=0;i<assets.length();i++){
+            JSONObject a=assets.getJSONObject(i);
+            if(!GithubReleasePolicy.ASSET.equals(a.optString("name")))continue;
+            if(result!=null||!"uploaded".equals(a.optString("state")))throw new IOException("Ambiguous release asset");
+            long len=a.getLong("size");
+            if(len<=0||len>UpdateServer.MAX_BYTES)throw new IOException("Invalid APK size");
+            result=new Info(code,(int)len,name,GithubReleasePolicy.sha256(a.optString("digest")),
+                GithubReleasePolicy.asset(tag,a.optString("browser_download_url")));
+        }
+        if(result==null)throw new IOException("No APK in public release");
+        return result;
     }
 
-    static void download(Context context, String origin, String access, Info expected) throws Exception {
-        File temp = File.createTempFile("update-remote-", ".apk", context.getCacheDir());
+    private static HttpURLConnection openAsset(URI start) throws IOException {
+        URI url=start;
+        for(int i=0;i<4;i++){
+            HttpURLConnection c=open(url,20000);
+            boolean keep=false;
+            try{
+                c.setRequestProperty("Accept","application/octet-stream");
+                int status=c.getResponseCode();
+                if(status==200){keep=true;return c;}
+                if(status!=301&&status!=302&&status!=303&&status!=307&&status!=308)throw new RemoteHttp.Status(status);
+                url=GithubReleasePolicy.redirect(url,c.getHeaderField("Location"));
+            }finally{if(!keep)c.disconnect();}
+        }
+        throw new IOException("Too many asset redirects");
+    }
+    static void download(Context context,Info expected) throws Exception {
+        File temp=File.createTempFile("update-remote-", ".apk", context.getCacheDir());
         try {
-            HttpURLConnection c = RemoteHttp.open(origin, API+"apk/"+expected.id, access);
+            HttpURLConnection c=openAsset(expected.url);
             try {
-                c.setReadTimeout(20000);
-                if(c.getResponseCode()!=200 || c.getContentLengthLong()!=expected.size) throw new IOException();
-                MessageDigest hash = MessageDigest.getInstance("SHA-256");
-                try(InputStream in=c.getInputStream(); FileOutputStream out=new FileOutputStream(temp)) {
-                    byte[] buf=new byte[32768]; int total=0;
-                    for(int n;(n=in.read(buf))!=-1;) {
+                long reported=c.getContentLengthLong();
+                if(reported>=0&&reported!=expected.size)throw new IOException("APK size mismatch");
+                MessageDigest hash=MessageDigest.getInstance("SHA-256");
+                try(InputStream in=c.getInputStream();FileOutputStream out=new FileOutputStream(temp)){
+                    byte[] buf=new byte[32768];int total=0;
+                    for(int n;(n=in.read(buf))!=-1;){
                         total+=n;
-                        if(total>expected.size || Thread.currentThread().isInterrupted()) throw new IOException();
-                        hash.update(buf,0,n); out.write(buf,0,n);
+                        if(total>expected.size||Thread.currentThread().isInterrupted())throw new IOException();
+                        hash.update(buf,0,n);out.write(buf,0,n);
                     }
-                    if(total!=expected.size) throw new IOException();
+                    if(total!=expected.size)throw new IOException();
                 }
                 StringBuilder hex=new StringBuilder();
-                for(byte b:hash.digest()) hex.append(String.format(Locale.ROOT,"%02x",b & 255));
-                if(!expected.hash.contentEquals(hex)) throw new IOException("Не совпадает контрольная сумма APK");
+                for(byte b:hash.digest())hex.append(String.format(Locale.ROOT,"%02x",b&255));
+                if(!expected.hash.contentEquals(hex))throw new IOException("Не совпадает контрольная сумма APK");
                 android.content.pm.PackageInfo apk=UpdateServer.validate(context,temp);
-                if(UpdateServer.versionCode(apk)!=expected.code || !expected.name.equals(apk.versionName)) throw new IOException("Версия APK не совпадает с релизом");
-                if(!temp.renameTo(new File(context.getCacheDir(),"update.apk"))) throw new IOException();
-            } finally { c.disconnect(); }
-        } finally { temp.delete(); }
+                if(UpdateServer.versionCode(apk)!=expected.code||!expected.name.equals(apk.versionName))
+                    throw new IOException("Версия APK не совпадает с релизом");
+                if(!temp.renameTo(new File(context.getCacheDir(),"update.apk")))throw new IOException();
+            }finally{c.disconnect();}
+        }finally{temp.delete();}
     }
 }

@@ -732,17 +732,16 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
                     catch(Exception e){toast("Откройте настройки безопасности Google TV");}
                 }).show();return;
         }
-        final ReleaseUpdate.Info expected=release;final String server=online.origin(), token=online.access();
+        final ReleaseUpdate.Info expected=release;
         downloading=true;refreshReleaseUi();toast("Скачиваю "+expected.name);
-        online.io.execute(()->{
+        online.updateIo.execute(()->{
             String error=null;
-            try{ReleaseUpdate.download(getApplicationContext(),server,token,expected);}
+            try{ReleaseUpdate.download(getApplicationContext(),expected);}
             catch(Exception e){error="Не удалось скачать или проверить APK";}
             final String result=error;
             ui.post(()->{if(isDestroyed())return;downloading=false;refreshReleaseUi();
                 if(!foreground)return;
                 if(result!=null){toast(result);return;}
-                if(!server.equals(online.origin())){toast("Адрес HAOS изменился. Проверьте релиз снова.");return;}
                 installUpdate();
             });
         });

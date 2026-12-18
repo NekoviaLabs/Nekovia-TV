@@ -12,9 +12,10 @@ final class OnlineFeatures {
     private final View view;
     private final Handler ui=new Handler(Looper.getMainLooper());
     final ExecutorService io=Executors.newSingleThreadExecutor();
+    final ExecutorService updateIo=Executors.newSingleThreadExecutor();
     private int generation;
     private String origin="", refresh="", access="";
-    private long refreshAt, retryAt, checkAt;
+    private long refreshAt, retryAt, checkAt, blockedUntil;
     private boolean refreshing, checking, closed;
     OnlineFeatures(View view){this.view=view;}
 
@@ -23,8 +24,7 @@ final class OnlineFeatures {
         this.origin=origin;this.refresh=refresh;
         access=credential==null?manual:credential.access;
         refreshAt=credential==null?0:credential.refreshAt;
-        retryAt=checkAt=0;refreshing=checking=false;
-        view.onRelease(null);
+        retryAt=0;refreshing=false;
     }
     String access(){return access;}
     String origin(){return origin;}
@@ -46,16 +46,40 @@ final class OnlineFeatures {
                 if(expired){view.onAuthExpired();return;}
                 if(result==null){retryAt=SystemClock.elapsedRealtime()+60000L;return;}
                 refresh=result.refresh;access=result.access;refreshAt=result.refreshAt;
-                if(checkAt==Long.MAX_VALUE)checkAt=0;
                 view.onCredential(result);
             });
         });
     }
-    void check(long installed, boolean force, java.util.function.Consumer<String> message){
-        // Public release source is not enabled in the staging snapshot.
-        // Never send Home Assistant credentials to GitHub.
-        if(force)message.accept("Публичный канал обновлений ещё не подключён");
+    void check(long installed,boolean force,java.util.function.Consumer<String> message){
+        long now=SystemClock.elapsedRealtime();
+        if(closed||checking||(!force&&now<checkAt))return;
+        if(now<blockedUntil){if(force)message.accept("GitHub ограничил запросы. Попробуйте позже.");return;}
+        checking=true;
+        checkAt=now+3600000L;
+        updateIo.execute(()->{
+            ReleaseUpdate.Info next=null;
+            boolean usable=true,limited=false;
+            String status;
+            try{
+                next=ReleaseUpdate.check(installed);
+                status=next==null?"Установлена актуальная версия":"Доступна версия "+next.name;
+            }catch(RemoteHttp.Status e){
+                usable=e.code==404;
+                limited=e.code==403||e.code==429;
+                status=usable?"Публичных релизов пока нет":
+                    limited?"GitHub ограничил запросы. Попробуйте позже.":"GitHub недоступен (HTTP "+e.code+")";
+            }catch(Exception e){usable=false;status="Не удалось проверить релиз GitHub";}
+            final ReleaseUpdate.Info result=next;
+            final boolean publish=usable,rateLimited=limited;
+            final String reply=status;
+            ui.post(()->{if(closed)return;checking=false;
+                if(rateLimited)blockedUntil=SystemClock.elapsedRealtime()+3600000L;
+                else if(!publish)checkAt=SystemClock.elapsedRealtime()+300000L;
+                if(publish)view.onRelease(result);
+                if(force)message.accept(reply);
+            });
+        });
     }
 
-    void close(){closed=true;generation++;io.shutdownNow();}
+    void close(){closed=true;generation++;io.shutdownNow();updateIo.shutdownNow();}
 }
