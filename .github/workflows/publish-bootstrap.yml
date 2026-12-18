@@ -1,0 +1,49 @@
+name: Publish verified FamilyNet TV 0.4.2
+on:
+  push:
+    branches: ['delivery/v0.4.2']
+permissions:
+  contents: write
+concurrency: fntv-public-release-0-4-2
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    if: github.ref == 'refs/heads/delivery/v0.4.2'
+    steps:
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools"
+      - name: Install Android verification tools
+        run: sdkmanager "build-tools;35.0.0"
+      - name: Verify the signed package and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: b9e756bd0d4dd5b70dcf1ceae65e3d0f0133e7c2
+          EXPECTED_DIGEST: acf16f77a8de77fb9eaaecd0829edb9a184860e916a12438460d8f66acb27b47
+          BLOB_PARTS: 753e0ad298594be7b8afc46bc41533b0bf069f2e f1dc36f36914ea5dc34f5488479ac70837e641ed c6c5e7f3a0bdc224b4ee31c11b6091350ca2e130 38a4e936fcab3c06446a644daae6664b0dd16b59 809516fec0a4785f73fc2b61d12748b266b6d3d3 ccdb7c964435d089c1542b009a8fe3c5e2aba16b 0255868931d8ee76549e5ee360ec2384cb6e2f1f
+          EXPECTED_CERT: 41ebf3742d244e448e8243e923665f8682f223636740c25484accfebe860d640
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .commit.sha)" = "$SOURCE_SHA"
+          if gh release view v0.4.2 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "v0.4.2 already published"; exit 0
+          fi
+          apk="$RUNNER_TEMP/FamilyNet-TV.apk"
+          : > "$apk"
+          for part in $BLOB_PARTS; do
+            gh api "repos/$GITHUB_REPOSITORY/git/blobs/$part" --jq .content | base64 --decode >> "$apk"
+          done
+          printf '%s  %s\n' "$EXPECTED_DIGEST" "$apk" | sha256sum -c -
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" > "$RUNNER_TEMP/signers.txt"
+          grep -Fx "Signer #1 certificate SHA-256 digest: $EXPECTED_CERT" "$RUNNER_TEMP/signers.txt"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/apk-meta.txt"
+          grep -F "package: name='ru.familynet.tv' versionCode='200001' versionName='0.4.2'" "$RUNNER_TEMP/apk-meta.txt"
+          cat > "$RUNNER_TEMP/notes.txt" <<'NOTES'
+          Первый публичный выпуск FamilyNet TV.
+          Проверка обновлений напрямую через GitHub Releases без HAOS.
+          Встроены нейтральные градиенты и иконка; оригинальные обои и логотип не включены.
+          
+          FamilyNet-TV-Version-Code: 200001
+          NOTES
+          gh release create v0.4.2 "$apk" --repo "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" --latest --title "FamilyNet TV 0.4.2" --notes-file "$RUNNER_TEMP/notes.txt"
