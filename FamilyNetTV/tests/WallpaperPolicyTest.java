@@ -6,6 +6,12 @@ public final class WallpaperPolicyTest {
     private static void eq(String expected,String got){if(!expected.equals(got))throw new AssertionError(expected+" != "+got);}
     private static void ok(boolean b){if(!b)throw new AssertionError();}
     public static void main(String[] args){
+        for(String season:new String[]{"winter","spring","summer","autumn"}){
+            if(!WallpaperPolicy.seasonalAsset(season,7,"Авто").equals("seasonal/"+season+"-day.webp"))throw new AssertionError(season);
+            if(!WallpaperPolicy.seasonalAsset(season,21,"Авто").equals("seasonal/"+season+"-night.webp"))throw new AssertionError(season);
+        }
+        if(!WallpaperPolicy.seasonalAsset("winter",12,"Ночь").endsWith("-night.webp"))throw new AssertionError("manual night");
+        if(!WallpaperPolicy.seasonalAsset("winter",23,"День").endsWith("-day.webp"))throw new AssertionError("manual day");
         eq("winter",WallpaperPolicy.season(12,"Авто"));eq("winter",WallpaperPolicy.season(1,"Авто"));
         eq("spring",WallpaperPolicy.season(3,"Авто"));eq("summer",WallpaperPolicy.season(8,"Авто"));
         eq("autumn",WallpaperPolicy.season(10,"Авто"));eq("winter",WallpaperPolicy.season(6,"Зима"));

@@ -24,7 +24,7 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
     private static final String[] SETTINGS_NAMES={"Приложения","Главный экран","Часы и погода","Обои","Умный дом","Обновления"};
     private static final String[] SETTINGS_ICONS={"apps","home","temp","photo","light","info"};
     private static final String[] SETTINGS_HINTS={"Избранное и запуск приложений","Размер карточек и защита экрана","Источники погоды и населённый пункт","Фон главного экрана и наборы обоев","Подключение и устройства Home Assistant","Канал, проверка версии и информация"};
-    private int settingsSection,settingsNavId=View.NO_ID;private View firstSetting;
+    private int settingsSection,settingsNavId=View.NO_ID;private View firstSetting;private LinearLayout settingsPanel;private final View[] sectionButtons=new View[SETTINGS_NAMES.length];
     private static final String DEFAULT_PAIR_URL="", REFRESH="ha_refresh_encrypted";
     private static final String[] ROOMS={"Гостиная","Кухня","Спальня","Детская","Коридор","Ванная"};
     private static final String[] ROOM_KEYS={"living","kitchen","bedroom","kids","hall","bath"};
@@ -36,7 +36,7 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
     private WeatherSource.Sample webWeather; private Icons netIcon; private View networkButtons,weatherCredit;
     private PopupWindow dockMenu; private int movingFavorite=-1, moveConsumedKey=-1; private String movingOrder;
     private final ArrayList<Runnable> live=new ArrayList<>();
-    private SharedPreferences prefs;private HaClient ha;private OnlineFeatures online;private WallpaperStore wallStore;private WallpaperPack wallPack;private boolean packBusy;
+    private SharedPreferences prefs;private HaClient ha;private OnlineFeatures online;private WallpaperStore wallStore;private WallpaperPack wallPack;private boolean packBusy,personalWallAvailable;
     private FrameLayout root;private TextView transientStatus;private ImageView wallpaper;private View shade;private LinearLayout body,header,dock,quick;
     private TextView clock,date,weather,weatherDesc,connection,wallInfo,syncInfo;private ScrollView settingsScroll;private String settingsFocus="";private int settingsY,renderEpoch;
     private final SettingsSync settingsSync=new SettingsSync();private final Set<String> sendingSettings=new HashSet<>();private boolean television;
@@ -56,7 +56,7 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
             ||getPackageManager().hasSystemFeature(PackageManager.FEATURE_LEANBACK);
         if(television)getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         immersive();
-        prefs=getSharedPreferences("familynet_tv",MODE_PRIVATE);ha=new HaClient(this);online=new OnlineFeatures(this);online.setBeta(prefs.getBoolean("github_beta",false));wallStore=new WallpaperStore(this);wallPack=new WallpaperPack(this);
+        prefs=getSharedPreferences("familynet_tv",MODE_PRIVATE);ha=new HaClient(this);online=new OnlineFeatures(this);online.setBeta(prefs.getBoolean("github_beta",false));wallStore=new WallpaperStore(this);wallPack=new WallpaperPack(this);try(java.io.InputStream ignored=getAssets().open("seasonal/winter-day.webp")){personalWallAvailable=true;}catch(java.io.IOException ignored){}
         root=new FrameLayout(this);wallpaper=new ImageView(this);wallpaper.setScaleType(ImageView.ScaleType.CENTER_CROP);wallpaper.setBackgroundColor(0xff1a2636);
         root.addView(wallpaper,new FrameLayout.LayoutParams(-1,-1));shade=new View(this);root.addView(shade,new FrameLayout.LayoutParams(-1,-1));
         body=new LinearLayout(this);body.setOrientation(LinearLayout.VERTICAL);root.addView(body,new FrameLayout.LayoutParams(-1,-1));setContentView(root);
@@ -485,13 +485,24 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
     private GradientDrawable settingsSurface(int color,int edge,int radius){
         GradientDrawable bg=new GradientDrawable();bg.setColor(color);bg.setCornerRadius(u(radius));bg.setStroke(u(1),edge);return bg;
     }
+    private void paintSettingsRail(){
+        for(int i=0;i<sectionButtons.length;i++){
+            View v=sectionButtons[i];if(v==null)continue;boolean focus=v.hasFocus();
+            v.setBackground(settingsSurface(focus?0xdd315c98:i==settingsSection?0xa0395f98:Color.TRANSPARENT,focus?0xffe6f0ff:Color.TRANSPARENT,12));
+        }
+    }
     private void showSettingsSection(int section,boolean options){
-        if(section==settingsSection&&options&&firstSetting!=null){firstSetting.requestFocus();return;}
-        if(section==settingsSection&&!options)return;
-        settingsSection=section;settingsY=0;settingsFocus=options?"first-option":"section:"+section;settingsScroll=null;render();
+        if(settingsPanel==null||!screen.equals("settings"))return;
+        if(section!=settingsSection){
+            settingsSection=section;settingsY=0;settingsFocus="section:"+section;
+            settingsNavId=sectionButtons[section].getId();
+            fillSettingsPanel(settingsPanel);
+        }
+        paintSettingsRail();
+        if(options&&firstSetting!=null)firstSetting.requestFocus();
     }
     private void renderSettings(){
-        firstSetting=null;settingsNavId=View.NO_ID;
+        firstSetting=null;settingsPanel=null;settingsNavId=View.NO_ID;
         LinearLayout shell=row();shell.setGravity(Gravity.TOP);shell.setBaselineAligned(false);
         shell.setPadding(u(14),u(14),u(14),u(14));
         shell.setBackground(settingsSurface(0xc9212a44,0x88dfebff,28));
@@ -501,12 +512,12 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
             final int section=n;boolean active=n==settingsSection;
             LinearLayout entry=row();entry.setPadding(u(10),0,u(8),0);
             entry.setId(View.generateViewId());entry.setTag("section:"+n);entry.setFocusable(true);entry.setClickable(true);
-            if(active)settingsNavId=entry.getId();
+            sectionButtons[n]=entry;if(active)settingsNavId=entry.getId();
             entry.addView(new Icons(this,SETTINGS_ICONS[n]),new LinearLayout.LayoutParams(u(24),u(24)));
             TextView name=label(SETTINGS_NAMES[n],20,true);name.setSingleLine();name.setEllipsize(android.text.TextUtils.TruncateAt.END);
             LinearLayout.LayoutParams title=new LinearLayout.LayoutParams(0,-2,1);title.leftMargin=u(10);entry.addView(name,title);
             entry.setBackground(settingsSurface(active?0xa0395f98:Color.TRANSPARENT,Color.TRANSPARENT,12));
-            entry.setOnFocusChangeListener((v,f)->v.setBackground(settingsSurface(f?0xdd315c98:active?0xa0395f98:Color.TRANSPARENT,f?0xffe6f0ff:Color.TRANSPARENT,12)));
+            entry.setOnFocusChangeListener((v,f)->{if(f)showSettingsSection(section,false);else paintSettingsRail();});
             entry.setOnClickListener(v->showSettingsSection(section,true));
             entry.setOnKeyListener((v,key,e)->{if(key!=KeyEvent.KEYCODE_DPAD_RIGHT)return false;if(e.getAction()==KeyEvent.ACTION_DOWN&&e.getRepeatCount()==0)showSettingsSection(section,true);return true;});
             LinearLayout.LayoutParams ep=new LinearLayout.LayoutParams(-1,u(53));ep.bottomMargin=u(5);rail.addView(entry,ep);
@@ -515,6 +526,12 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
         LinearLayout panel=column();panel.setPadding(u(18),u(16),u(18),u(10));
         panel.setBackground(settingsSurface(0xc5162037,0x37bbd2f3,20));
         LinearLayout.LayoutParams pp=new LinearLayout.LayoutParams(0,-1,1);pp.leftMargin=u(8);shell.addView(panel,pp);
+        fillSettingsPanel(panel);
+        body.addView(shell,new LinearLayout.LayoutParams(-1,0,1));
+        settingsPanel=panel;paintSettingsRail();
+    }
+    private void fillSettingsPanel(LinearLayout panel){
+        panel.removeAllViews();firstSetting=null;remoteStatus=null;wallInfo=null;syncInfo=null;
         panel.addView(label(SETTINGS_NAMES[settingsSection],33,true));panel.addView(label(SETTINGS_HINTS[settingsSection],19,false));spacer(panel,12);
         ScrollView scroll=new ScrollView(this);settingsScroll=scroll;scroll.setFocusable(false);scroll.setClipToPadding(false);
         LinearLayout l=column();scroll.addView(l,new ScrollView.LayoutParams(-1,-2));
@@ -544,6 +561,21 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
             if(haEnabled())addWeatherSourceSettings(l);
             break;
         case 3:
+        if(personalWallAvailable){
+            boolean on=personalWallEnabled();
+            option(l,"Фудзи · четыре сезона",on?"Встроенный набор включён":"Выключен",()->{
+                prefs.edit().putBoolean("personal_wall",!on).apply();wallKey="";wallNext=0;wallHoldUntil=0;render();
+            });
+            if(on){
+                chooseOption(l,"Сезон обоев","wall_season","wallpaper_season",WallpaperPolicy.SEASONS);
+                option(l,"День или ночь",prefs.getString("personal_wall_phase",WallpaperPolicy.AUTO),()->launcherDialog().setTitle("День или ночь")
+                    .setItems(new String[]{WallpaperPolicy.AUTO,"День","Ночь"},(d,w)->{
+                        prefs.edit().putString("personal_wall_phase",new String[]{WallpaperPolicy.AUTO,"День","Ночь"}[w]).apply();
+                        wallKey="";wallNext=0;wallHoldUntil=0;render();
+                    }).show());
+                break;
+            }
+        }
         chooseOption(l,"Обои","wall_mode","wallpaper",WallpaperPolicy.MODES);
         option(l,"Наборы обоев",packBusy?"Загрузка…":prefs.getBoolean("wall_pack_enabled",false)?WallpaperPack.TITLE:"Выбрать",this::showWallpaperPacks);
         chooseOption(l,"Источник обоев","wall_source","wallpaper_source",WallpaperPolicy.SOURCES);
@@ -577,7 +609,7 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
         }
         if(l.getChildCount()>0)firstSetting=l.getChildAt(0);
         panel.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-        body.addView(shell,new LinearLayout.LayoutParams(-1,0,1));
+        refreshReleaseUi();refreshSyncUi();
     }
     private void chooseFavoriteSlot(boolean icon){
         String order=favoriteOrder();String[] choices=new String[favoriteCount()];
@@ -802,6 +834,7 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
             });
         }).setNegativeButton("Закрыть",null).show();
     }
+    private boolean personalWallEnabled(){return personalWallAvailable&&prefs.getBoolean("personal_wall",true);}
     private void checkWallpaper(){
         if(wallpaper==null||!foreground||pictures.isShutdown())return;
         if(!wallDisplayed.isEmpty()&&!wallStoreRefresh&&SystemClock.elapsedRealtime()<wallHoldUntil)return;
@@ -815,7 +848,10 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
         boolean remote=!url.isEmpty()&&haEnabled()&&WallpaperPolicy.SOURCES[0].equals(prefs.getString("wall_source",WallpaperPolicy.SOURCES[0]));
         boolean pack=prefs.getBoolean("wall_pack_enabled",false);
         boolean decodeHd=getResources().getDisplayMetrics().widthPixels>=1600;
-        String key=url+"|"+remote+"|"+pack+"|"+WallpaperPolicy.key(season,weather,period);wallWanted=key;
+        boolean personal=personalWallEnabled();
+        String phase=prefs.getString("personal_wall_phase",WallpaperPolicy.AUTO);
+        String asset=WallpaperPolicy.seasonalAsset(season,hour,phase);
+        String key=personal?"personal:"+asset:url+"|"+remote+"|"+pack+"|"+WallpaperPolicy.key(season,weather,period);wallWanted=key;
         long elapsed=SystemClock.elapsedRealtime();
         if(wallBusy||(!wallStoreRefresh&&key.equals(wallKey)&&elapsed<wallNext))return;
         wallKey=key;wallNext=elapsed+60_000L;wallBusy=true;
@@ -823,14 +859,14 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
         String displayed=wallDisplayed;
         pictures.execute(()->{
             WallpaperStore.Result initial=null;
-            if(displayed.isEmpty())initial=wallStore.bundled(WallpaperPolicy.fallback(weather,period),"");
+            if(!personal&&displayed.isEmpty())initial=wallStore.bundled(WallpaperPolicy.fallback(weather,period),"");
             if(initial!=null){final WallpaperStore.Result preview=initial;ui.post(()->{if(foreground&&!isDestroyed()&&key.equals(wallWanted)&&SystemClock.elapsedRealtime()>=wallHoldUntil)showWallpaper(preview);else if(preview.bitmap!=null)preview.bitmap.recycle();});}
             WallpaperStore.Result result;
             try{
-                if(refresh)wallStore.forceRefresh();
+                if(refresh&&!personal)wallStore.forceRefresh();
                 String current=initial==null?displayed:initial.id;
-                result=pack?wallPack.load(WallpaperPolicy.fallback(weather,period),current,decodeHd):null;
-                if(result==null)result=wallStore.load(url,remote,season,weather,period,current,foreground);
+                result=personal?wallStore.seasonal(asset,current):pack?wallPack.load(WallpaperPolicy.fallback(weather,period),current,decodeHd):null;
+                if(result==null)result=wallStore.load(url,!personal&&remote,season,weather,period,current,foreground);
             }
             catch(Exception e){result=wallStore.bundled(WallpaperPolicy.fallback(weather,period),displayed);}
             final WallpaperStore.Result selected=result;

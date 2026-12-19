@@ -65,6 +65,11 @@ final class WallpaperPolicy {
         }
         return w;
     }
+    static String seasonalAsset(String season,int hour,String phase){
+        if(!"winter".equals(season)&&!"spring".equals(season)&&!"summer".equals(season)&&!"autumn".equals(season))season="winter";
+        boolean night="Ночь".equals(phase)||(!"День".equals(phase)&&(hour<7||hour>=21));
+        return "seasonal/"+season+(night?"-night.webp":"-day.webp");
+    }
     static String fallback(String weather,String time){
         if("night".equals(time))return "night";
         if(Arrays.asList("snow","sleet","blizzard").contains(weather))return "snow";

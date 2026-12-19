@@ -99,6 +99,16 @@ final class WallpaperStore {
         Arrays.sort(list,Comparator.comparingLong(File::lastModified));long total=0;for(File f:list)total+=f.length();
         for(File f:list){if(total<=CACHE_LIMIT)break;if(f.equals(keep))continue;long n=f.length();if(f.delete())total-=n;}
     }
+    Result seasonal(String asset,String displayed) {
+        String id="personal:"+asset;
+        if(id.equals(displayed))return new Result(null,id,"Встроенные · Фудзи");
+        try (java.io.InputStream src=context.getAssets().open(asset)) {
+            BitmapFactory.Options opts=new BitmapFactory.Options();
+            opts.inPreferredConfig=Bitmap.Config.RGB_565;
+            Bitmap bitmap=BitmapFactory.decodeStream(src,null,opts);
+            return bitmap==null?null:new Result(bitmap,id,"Встроенные · Фудзи");
+        } catch(java.io.IOException e){return null;}
+    }
     Result bundled(String asset,String displayed) {
         String id="bundled:"+asset;if(id.equals(displayed))return new Result(null,id,"Встроенные");
         // A lightweight placeholder palette; original photography/artwork is not distributed.
