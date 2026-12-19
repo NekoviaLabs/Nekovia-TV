@@ -1,0 +1,31 @@
+name: Publish Nekovia TV optional Fuji wallpaper pack
+on:
+  push:
+    branches: ['delivery/wallpapers-fuji-v1']
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    if: github.ref == 'refs/heads/delivery/wallpapers-fuji-v1'
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PARTS: 419fae309184fc8c6a985cf22204acb9527bb891 3fc6ca7e9545d0dc9d6903f478905fdbb4694b85 6536b45d9883895cb1fb1f87af3c52be0c9a51b4 d11378a52b2cacd6157cfcf13ed3e356c6603874 3c6ba552560e8fb40dc116937f94b57ebdc03813 cb4ba4ddcd2e03455c0536b4a774f617aedc61fd 8406ef7695d2f56f63bb8409233a128f65ed097f 8725b09ecd6523bf1857a1698ca56292be8b604f 974f2dea7d020e82418ccf9cf634e962399b34df 1a168e33d8fac3f27fb273a801dac82b04552f5d 1f688047bf988533eb04207127b9fdb679863209 4d1a121323452827675f6b0d30847f552e200ebd c8a1a402489b0934c4f9552a85a11fd05724619d eb33bb9480152dc084a3aee0816a29f5d60f7d31
+    steps:
+      - name: Validate archive and publish optional media
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view wallpapers-fuji-v1 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then exit 0; fi
+          archive="$RUNNER_TEMP/fuji-four-seasons-v1.zip"
+          : > "$archive"
+          for part in $PARTS; do
+            gh api "repos/$GITHUB_REPOSITORY/git/blobs/$part" --jq .content | base64 --decode >> "$archive"
+          done
+          echo 'e5e4e92dd0a53a689256ef3115bff046717c72b4a3c9a6a48586331af99be4a4  '"$archive" | sha256sum -c -
+          unzip -t "$archive"
+          test "$(unzip -Z1 "$archive" | wc -l)" = 8
+          for season in winter spring summer autumn; do
+            for phase in day night; do unzip -Z1 "$archive" | grep -Fx "$season-$phase.webp"; done
+          done
+          gh release create wallpapers-fuji-v1 "$archive" --repo "$GITHUB_REPOSITORY" --target "4a7872f3a83884976d5e953a523fec0a831b0ce3" --prerelease --latest=false --title 'Обои Nekovia TV · Фудзи, четыре сезона' --notes 'Дополнительный пакет: 8 кадров WebP. Это не обновление приложения. Лицензия MIT на код не распространяется на этот набор.'
