@@ -16,7 +16,12 @@ final class OnlineFeatures {
     private int generation;
     private String origin="", refresh="", access="";
     private long refreshAt, retryAt, checkAt, blockedUntil;
-    private boolean refreshing, checking, closed;
+    private boolean refreshing, checking, closed, beta;
+    private int channelGeneration;
+    void setBeta(boolean value){
+        if(value==beta)return;
+        beta=value;channelGeneration++;checkAt=0;checking=false;view.onRelease(null);
+    }
     OnlineFeatures(View view){this.view=view;}
 
     void configure(String origin, String refresh, String manual, Pairing.Credential credential) {
@@ -55,13 +60,15 @@ final class OnlineFeatures {
         if(closed||checking||(!force&&now<checkAt))return;
         if(now<blockedUntil){if(force)message.accept("GitHub ограничил запросы. Попробуйте позже.");return;}
         checking=true;
+        final boolean selectedBeta=beta;
+        final int requestGeneration=channelGeneration;
         checkAt=now+3600000L;
         updateIo.execute(()->{
             ReleaseUpdate.Info next=null;
             boolean usable=true,limited=false;
             String status;
             try{
-                next=ReleaseUpdate.check(installed);
+                next=ReleaseUpdate.check(installed,selectedBeta);
                 status=next==null?"Установлена актуальная версия":"Доступна версия "+next.name;
             }catch(RemoteHttp.Status e){
                 usable=e.code==404;
@@ -72,7 +79,7 @@ final class OnlineFeatures {
             final ReleaseUpdate.Info result=next;
             final boolean publish=usable,rateLimited=limited;
             final String reply=status;
-            ui.post(()->{if(closed)return;checking=false;
+            ui.post(()->{if(closed||requestGeneration!=channelGeneration)return;checking=false;
                 if(rateLimited)blockedUntil=SystemClock.elapsedRealtime()+3600000L;
                 else if(!publish)checkAt=SystemClock.elapsedRealtime()+300000L;
                 if(publish)view.onRelease(result);

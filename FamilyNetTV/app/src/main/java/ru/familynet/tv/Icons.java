@@ -4,11 +4,27 @@ import android.graphics.*;
 import android.view.View;
 
 final class Icons extends View {
+    private static final java.util.Map<Integer,Bitmap> DOCK=new java.util.HashMap<>();
+    private Bitmap dockIcon(){
+        int id;switch(kind){
+            case "anixart":id=R.drawable.fn_dock_anixart;break;
+            case "byebyedpi":id=R.drawable.fn_dock_byebyedpi;break;
+            case "tivimate":id=R.drawable.fn_dock_tivimate;break;
+            case "seena":id=R.drawable.fn_dock_seena;break;
+            case "lift":id=R.drawable.fn_dock_lift;break;
+            case "anime":id=R.drawable.fn_dock_anime;break;
+            default:return null;
+        }
+        Bitmap b=DOCK.get(id);if(b==null){b=BitmapFactory.decodeResource(getResources(),id);if(b!=null)DOCK.put(id,b);}return b;
+    }
     private String kind; private final Paint p=new Paint(3);
     Icons(Context c,String kind){super(c);this.kind=kind;setLayerType(View.LAYER_TYPE_NONE,null);}
     void setKind(String next){if(!kind.equals(next)){kind=next;invalidate();}}
     @Override protected void onDraw(Canvas c){
         super.onDraw(c);float size=Math.min(getWidth(),getHeight());c.save();c.translate((getWidth()-size)/2,(getHeight()-size)/2);c.scale(size/48,size/48);p.setColor(0xfff0f3f7);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(3.0f);p.setStrokeCap(Paint.Cap.ROUND);p.setStrokeJoin(Paint.Join.ROUND);
+        Bitmap custom=dockIcon();
+        if(custom!=null){p.setStyle(Paint.Style.FILL);p.setColor(0xfff0f3f7);p.setFilterBitmap(true);
+            c.drawBitmap(custom,null,new RectF(3,3,45,45),p);c.restore();return;}
         Path a=new Path();
         if(kind.startsWith("wifi")){
             int levels=kind.length()>4&&Character.isDigit(kind.charAt(4))?Character.digit(kind.charAt(4),10):0;

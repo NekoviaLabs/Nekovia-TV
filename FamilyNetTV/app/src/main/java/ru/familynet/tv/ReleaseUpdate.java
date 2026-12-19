@@ -11,7 +11,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 final class ReleaseUpdate {
-    private static final int MAX_METADATA=128*1024;
+    private static final int MAX_METADATA=512*1024;
     static final class Info {
         final long code;
         final int size;
@@ -29,9 +29,20 @@ final class ReleaseUpdate {
         c.setRequestProperty("User-Agent","FamilyNet-TV");
         return c;
     }
-    static Info check(long installed) throws Exception {
-        HttpURLConnection c=open(URI.create(GithubReleasePolicy.LATEST),9000);
-        JSONObject release;
+    static Info check(long installed,boolean beta) throws Exception {
+        if(!beta)return parseRelease(new JSONObject(fetch(GithubReleasePolicy.LATEST)),installed,false);
+        JSONArray list=new JSONArray(fetch(GithubReleasePolicy.RECENT));
+        Info best=null;
+        for(int i=0;i<Math.min(10,list.length());i++){
+            try{
+                Info candidate=parseRelease(list.getJSONObject(i),installed,true);
+                if(candidate!=null&&(best==null||candidate.code>best.code))best=candidate;
+            }catch(Exception invalid){/* A non-launcher or incomplete prerelease is not an update. */}
+        }
+        return best;
+    }
+    private static String fetch(String url)throws Exception{
+        HttpURLConnection c=open(URI.create(url),9000);
         try{
             c.setRequestProperty("Accept","application/vnd.github+json");
             int status=c.getResponseCode();
@@ -40,11 +51,15 @@ final class ReleaseUpdate {
             try(InputStream in=c.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){
                 byte[] buf=new byte[4096];
                 for(int n;(n=in.read(buf))!=-1;){if(n+out.size()>MAX_METADATA)throw new IOException();out.write(buf,0,n);}
-                release=new JSONObject(new String(out.toByteArray(),StandardCharsets.UTF_8));
+                return new String(out.toByteArray(),StandardCharsets.UTF_8);
             }
         }finally{c.disconnect();}
-        if(release.optBoolean("draft",true)||release.optBoolean("prerelease",true))throw new IOException("Not a stable release");
-        String tag=release.getString("tag_name"), name=GithubReleasePolicy.name(tag);
+    }
+    private static Info parseRelease(JSONObject release,long installed,boolean beta)throws Exception{
+        if(release.optBoolean("draft",true)||!release.has("prerelease"))throw new IOException("Release not public");
+        boolean prerelease=release.getBoolean("prerelease");
+        if(prerelease&&!beta)throw new IOException("Not a stable release");
+        String tag=release.getString("tag_name"), name=GithubReleasePolicy.name(tag,prerelease);
         long code=GithubReleasePolicy.code(release.optString("body"));
         if(code<=installed)return null;
         JSONArray assets=release.getJSONArray("assets");
@@ -54,9 +69,9 @@ final class ReleaseUpdate {
             if(!GithubReleasePolicy.ASSET.equals(a.optString("name")))continue;
             if(result!=null||!"uploaded".equals(a.optString("state")))throw new IOException("Ambiguous release asset");
             long len=a.getLong("size");
-            if(len<=0||len>UpdateServer.MAX_BYTES)throw new IOException("Invalid APK size");
+            if(len<=0||len>ApkValidation.MAX_BYTES)throw new IOException("Invalid APK size");
             result=new Info(code,(int)len,name,GithubReleasePolicy.sha256(a.optString("digest")),
-                GithubReleasePolicy.asset(tag,a.optString("browser_download_url")));
+                GithubReleasePolicy.asset(tag,a.optString("browser_download_url"),prerelease));
         }
         if(result==null)throw new IOException("No APK in public release");
         return result;
@@ -97,8 +112,8 @@ final class ReleaseUpdate {
                 StringBuilder hex=new StringBuilder();
                 for(byte b:hash.digest())hex.append(String.format(Locale.ROOT,"%02x",b&255));
                 if(!expected.hash.contentEquals(hex))throw new IOException("Не совпадает контрольная сумма APK");
-                android.content.pm.PackageInfo apk=UpdateServer.validate(context,temp);
-                if(UpdateServer.versionCode(apk)!=expected.code||!expected.name.equals(apk.versionName))
+                android.content.pm.PackageInfo apk=ApkValidation.validate(context,temp);
+                if(ApkValidation.versionCode(apk)!=expected.code||!expected.name.equals(apk.versionName))
                     throw new IOException("Версия APK не совпадает с релизом");
                 if(!temp.renameTo(new File(context.getCacheDir(),"update.apk")))throw new IOException();
             }finally{c.disconnect();}

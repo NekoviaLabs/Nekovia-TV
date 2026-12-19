@@ -9,11 +9,15 @@ final class GithubReleasePolicy {
     static final String REPO="infernal2210/FamilyNet-TV";
     static final String ASSET="FamilyNet-TV.apk";
     static final String LATEST="https://api.github.com/repos/"+REPO+"/releases/latest";
+    static final String RECENT="https://api.github.com/repos/"+REPO+"/releases?per_page=10";
     private static final String VERSION="[0-9]{1,6}\\.[0-9]{1,6}\\.[0-9]{1,6}";
     private static final Pattern CODE=Pattern.compile("(?m)^FamilyNet-TV-Version-Code:[ \\t]*([1-9][0-9]{0,9})[ \\t]*\\r?$");
 
     static String name(String tag) throws IOException {
-        if(tag==null||!tag.matches("v"+VERSION))throw new IOException("Invalid stable version tag");
+        return name(tag,false);
+    }
+    static String name(String tag,boolean prerelease) throws IOException {
+        if(tag==null||!tag.matches("v"+VERSION+(prerelease?"-beta\\.[1-9][0-9]{0,5}":"")))throw new IOException("Invalid channel version tag");
         return tag.substring(1);
     }
     static long code(String body) throws IOException {
@@ -28,7 +32,10 @@ final class GithubReleasePolicy {
         return digest.substring(7);
     }
     static URI asset(String tag,String raw) throws IOException {
-        name(tag);
+        return asset(tag,raw,false);
+    }
+    static URI asset(String tag,String raw,boolean prerelease) throws IOException {
+        name(tag,prerelease);
         String expected="https://github.com/"+REPO+"/releases/download/"+tag+"/"+ASSET;
         if(!expected.equals(raw))throw new IOException("Unexpected asset URL");
         return URI.create(expected);
