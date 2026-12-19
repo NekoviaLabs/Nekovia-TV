@@ -45,6 +45,8 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
     private static final String[] ROOM_ICONS={"sofa","kitchen","bed","star","door","bath"};
     private static final String[][] ROOM_WORDS={{"гостиная","гостин","living"},{"кухня","кухн","kitchen"},{"спальня","спальн","bedroom"},{"детская","детск","kids","child"},{"коридор","прихож","hall","corridor"},{"ванная","ванн","туалет","bath","санузел"}};
     private final Handler ui=new Handler(Looper.getMainLooper());
+    private PlaybackDiagnostics playbackDiagnostics;
+    private AlertDialog playbackDiagnosticDialog;
     private final ExecutorService pictures=Executors.newSingleThreadExecutor(), forecastIo=Executors.newSingleThreadExecutor();
     private final ExecutorService appIcons=Executors.newSingleThreadExecutor();
     private final android.util.LruCache<String,Bitmap> iconCache=new android.util.LruCache<String,Bitmap>(1536*1024){
@@ -83,6 +85,7 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
     private final Runnable tick=new Runnable(){@Override public void run(){if(foreground){refreshClock();refreshNetwork();checkForecast();applyIdle();checkWallpaper();flushSettings();online.refreshIfDue();online.check(installedVersion(),false,MainActivity.this::toast);ui.postDelayed(this,3000);}}};
     @Override public void onCreate(Bundle b){
         super.onCreate(b);
+        playbackDiagnostics=new PlaybackDiagnostics((android.media.AudioManager)getSystemService(AUDIO_SERVICE),ui,this::refreshPlaybackDiagnostic);
         UiModeManager mode=(UiModeManager)getSystemService(UI_MODE_SERVICE);
         television=(mode!=null&&mode.getCurrentModeType()==android.content.res.Configuration.UI_MODE_TYPE_TELEVISION)
             ||getPackageManager().hasSystemFeature(PackageManager.FEATURE_LEANBACK);
@@ -119,6 +122,8 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
         try{registerReceiver(packageChanges,filter);watchingPackages=true;}catch(RuntimeException ignored){}
     }
     @Override protected void onDestroy(){
+        if(playbackDiagnosticDialog!=null)playbackDiagnosticDialog.dismiss();
+        playbackDiagnostics.stop();
         if(watchingPackages)unregisterReceiver(packageChanges);
         synchronized(iconCache){iconGeneration++;iconCache.evictAll();}
         closePairing();pictures.shutdownNow();forecastIo.shutdownNow();appIcons.shutdownNow();
@@ -739,12 +744,58 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
                 dlg.dismiss();render();online.check(installedVersion(),true,this::toast);
             }).setNegativeButton("Отмена",null).show();
         });
+        option(l,"Диагностика воспроизведения","Локальный тест · 60 сек.",this::showPlaybackDiagnostic);
         option(l,"О Nekovia TV","Логотип и версия",this::about);
             break;
         }
         bindSettingsDpad(l);
         panel.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
     }
+    private static String playbackSignal(PlaybackDiagnosticHistory.Signal signal){
+        switch(signal){
+            case ACTIVE:return "медиадорожка активна";
+            case INACTIVE:return "активной медиадорожки нет";
+            default:return "не удалось определить";
+        }
+    }
+
+    private String playbackDiagnosticMessage(){
+        List<PlaybackDiagnosticHistory.Sample> samples=playbackDiagnostics.snapshot();
+        StringBuilder text=new StringBuilder("Сейчас: ").append(playbackSignal(playbackDiagnostics.current())).append(".\n");
+        text.append(playbackDiagnostics.running()?"Тест идёт (до 60 сек.).":
+            samples.isEmpty()?"Запустите тест и откройте нужное приложение.":"Результат последнего теста:");
+        for(PlaybackDiagnosticHistory.Sample sample:samples)
+            text.append("\n+").append(String.format(ru,"%.1f",sample.elapsedMs/1000f)).append(" с — ").append(playbackSignal(sample.signal));
+        if(samples.isEmpty())text.append("\nВключите видео → пауза → продолжите. Затем вернитесь к этому экрану.");
+        text.append("\nОбщий сигнал Android: не показывает приложение, слышимость или точное состояние видео. Без записи и передачи звука.");
+        return text.toString();
+    }
+
+    private void refreshPlaybackDiagnostic(){
+        AlertDialog dialog=playbackDiagnosticDialog;
+        if(dialog==null||!dialog.isShowing())return;
+        dialog.setMessage(playbackDiagnosticMessage());
+        Button action=dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        if(action!=null)action.setText(playbackDiagnostics.running()?"Завершить":"Запустить тест");
+    }
+
+    private void showPlaybackDiagnostic(){
+        AlertDialog dialog=launcherDialog().setTitle("Диагностика воспроизведения")
+            .setMessage(playbackDiagnosticMessage())
+            .setNegativeButton("Закрыть",null)
+            .setNeutralButton("Обновить",null)
+            .setPositiveButton(playbackDiagnostics.running()?"Завершить":"Запустить тест",null).show();
+        playbackDiagnosticDialog=dialog;
+        dialog.setOnDismissListener(ignored->{if(playbackDiagnosticDialog==dialog)playbackDiagnosticDialog=null;});
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->refreshPlaybackDiagnostic());
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            if(playbackDiagnostics.running()){playbackDiagnostics.stop();return;}
+            if(!playbackDiagnostics.start()){toast("Диагностика недоступна на этом устройстве");return;}
+            dialog.dismiss();
+            toast("Тест запущен. Откройте приложение, проверьте паузу и вернитесь сюда.");
+        });
+    }
+
     private static boolean eligibleSetting(View v){
         return v.isFocusable()&&v.isEnabled()&&v.getVisibility()==View.VISIBLE;
     }
