@@ -1,0 +1,53 @@
+name: Publish verified FamilyNet TV 0.4.4-beta.3
+on:
+  push:
+    branches: ['delivery/v0.4.4-beta.3']
+permissions:
+  contents: write
+concurrency: fntv-public-release-0-4-4-beta-3
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    if: github.ref == 'refs/heads/delivery/v0.4.4-beta.3'
+    steps:
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools"
+      - name: Install Android verification tools
+        run: sdkmanager "build-tools;35.0.0"
+      - name: Verify the signed package and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: 5e7e46ffef050bfca48b0111424283b3cd4e1646
+          EXPECTED_DIGEST: 82c1897615dc9629005de727ee2869ccc10ae3760d805bf46dbcc404daaa2b96
+          BLOB_PARTS: 382b663f071e2a3091ce884b1ed3b4fc9718a5b3 b417a8e4f9a2024eb77277a4e312f70041f470b8 eac4daafac0277c12b24325c2ac3bcd21bca67f5 5a02fd1a0bdefde4e09b271cbf1f1f61d1744c12 cf7522b08c898afdabe892d347a17ff418a1a88c 3c42b803dc568ad3ef56a61a3e2d79cee2343a18 4a44e20536bcf544c34493776fbd804deb66abe5 fbaca7db70e78cffb9ddb91396c5255f9902525a ab7b6323f1356f4591d336b2dbed7f277b1f1f71 ff659e6870f0018ee673577c608898cc555db8cd
+          EXPECTED_CERT: 41ebf3742d244e448e8243e923665f8682f223636740c25484accfebe860d640
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$SOURCE_SHA" --jq .sha)" = "$SOURCE_SHA"
+          if gh release view v0.4.4-beta.3 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "v0.4.4-beta.3 already published"; exit 0
+          fi
+          apk="$RUNNER_TEMP/FamilyNet-TV.apk"
+          archive="$RUNNER_TEMP/verified.zip"
+          : > "$archive"
+          for part in $BLOB_PARTS; do
+            gh api "repos/$GITHUB_REPOSITORY/git/blobs/$part" --jq .content | base64 --decode >> "$archive"
+          done
+          test "$(unzip -Z1 "$archive")" = "FamilyNet-TV.apk"
+          unzip -p "$archive" FamilyNet-TV.apk > "$apk"
+          printf '%s  %s\n' "$EXPECTED_DIGEST" "$apk" | sha256sum -c -
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" > "$RUNNER_TEMP/signers.txt"
+          grep -Fx "Signer #1 certificate SHA-256 digest: $EXPECTED_CERT" "$RUNNER_TEMP/signers.txt"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/apk-meta.txt"
+          grep -F "package: name='ru.familynet.tv' versionCode='200005' versionName='0.4.4-beta.3'" "$RUNNER_TEMP/apk-meta.txt"
+          cat > "$RUNNER_TEMP/notes.txt" <<'NOTES'
+          Предварительная версия для канала «Бета».
+          - Настройки теперь в двух колонках: разделы слева, параметры справа.
+          - В избранном можно показать от 1 до 8 карточек. «Все приложения» остаётся отдельно.
+          - Порядок прежних карточек сохраняется; приложение и иконку можно выбрать из настроек.
+          
+          FamilyNet-TV-Version-Code: 200005
+          NOTES
+          gh release create v0.4.4-beta.3 "$apk" --repo "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" --prerelease --latest=false --title "FamilyNet TV 0.4.4-beta.3" --notes-file "$RUNNER_TEMP/notes.txt"
