@@ -54,7 +54,7 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
     private WeatherSource.Sample webWeather; private Icons netIcon; private View networkButtons,weatherCredit;
     private PopupWindow dockMenu; private int movingFavorite=-1, moveConsumedKey=-1; private String movingOrder;
     private final ArrayList<Runnable> live=new ArrayList<>();
-    private SharedPreferences prefs;private HaClient ha;private OnlineFeatures online;private WallpaperStore wallStore;private WallpaperPack wallPack;private boolean packBusy,personalWallAvailable;
+    private SharedPreferences prefs;private HaClient ha;private OnlineFeatures online;private WallpaperStore wallStore;private WallpaperPack wallPack,fujiPack;private LocalWallpaper localWalls;private boolean packBusy,fujiReady,auroraReady;
     private FrameLayout root;private TextView transientStatus;private ImageView wallpaper;private View shade;private LinearLayout body,header,dock,quick;
     private TextView clock,date,weather,weatherDesc,connection,wallInfo,syncInfo;private ScrollView settingsScroll;private String settingsFocus="";private int settingsY;private volatile int renderEpoch;
     private final SettingsSync settingsSync=new SettingsSync();private final Set<String> sendingSettings=new HashSet<>();private boolean television;
@@ -74,7 +74,7 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
             ||getPackageManager().hasSystemFeature(PackageManager.FEATURE_LEANBACK);
         if(television)getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         immersive();
-        prefs=getSharedPreferences("familynet_tv",MODE_PRIVATE);ha=new HaClient(this);online=new OnlineFeatures(this);online.setBeta(prefs.getBoolean("github_beta",false));wallStore=new WallpaperStore(this);wallPack=new WallpaperPack(this);try(java.io.InputStream ignored=getAssets().open("seasonal/winter-day.webp")){personalWallAvailable=true;}catch(java.io.IOException ignored){}
+        prefs=getSharedPreferences("familynet_tv",MODE_PRIVATE);ha=new HaClient(this);online=new OnlineFeatures(this);online.setBeta(prefs.getBoolean("github_beta",false));wallStore=new WallpaperStore(this);wallPack=new WallpaperPack(this);fujiPack=new WallpaperPack(this,true);localWalls=new LocalWallpaper(this);fujiReady=fujiPack.ready();auroraReady=wallPack.ready();
         root=new FrameLayout(this);wallpaper=new ImageView(this);wallpaper.setScaleType(ImageView.ScaleType.CENTER_CROP);wallpaper.setBackgroundColor(0xff1a2636);
         root.addView(wallpaper,new FrameLayout.LayoutParams(-1,-1));shade=new View(this);root.addView(shade,new FrameLayout.LayoutParams(-1,-1));
         body=new LinearLayout(this);body.setOrientation(LinearLayout.VERTICAL);root.addView(body,new FrameLayout.LayoutParams(-1,-1));setContentView(root);
@@ -372,11 +372,46 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
         appsByPackage=found;appsCache=Collections.unmodifiableList(sorted);
         return appsCache;
     }
-    private void renderApps(){heading("Все приложения");LinearLayout list=column();ScrollView scroll=new ScrollView(this);scroll.addView(list);List<App> apps=installed();LinearLayout r=row();int cur=0;
-        LinearLayout settings=tile("settings","Настройки",null,()->go("settings"),false);addWeight(r,settings,u(110),6);cur++;
-        for(App a:apps){LinearLayout t=tile("apps",a.name,null,()->launch(a.pkg),false);
-             setOriginal(t,a,52);t.setOnLongClickListener(v->{launcherDialog().setTitle(a.name).setItems(new String[]{"Закрепить в нижнем меню","О приложении"},(d,w)->{if(w==0)assignFavorite(a);else appDetails(a.pkg);}).show();return true;});addWeight(r,t,u(110),6);cur++;if(cur==5){list.addView(r);spacer(list,10);r=row();cur=0;}}
-        if(cur>0){while(cur++<5)addWeight(r,new View(this),u(110),6);list.addView(r);}body.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));}
+    private void finishAppRow(LinearLayout list,LinearLayout row,int count){
+        final View first=row.getChildAt(0),last=row.getChildAt(count-1);
+        first.setOnKeyListener((v,key,e)->{
+            if(key!=KeyEvent.KEYCODE_DPAD_LEFT&&(first!=last||key!=KeyEvent.KEYCODE_DPAD_RIGHT))return false;
+            if(e.getAction()==KeyEvent.ACTION_DOWN)last.requestFocus();
+            return true;
+        });
+        if(first!=last)last.setOnKeyListener((v,key,e)->{
+            if(key!=KeyEvent.KEYCODE_DPAD_RIGHT)return false;
+            if(e.getAction()==KeyEvent.ACTION_DOWN)first.requestFocus();
+            return true;
+        });
+        for(int p=count;p<5;p++)addWeight(row,new View(this),u(110),6);
+        list.addView(row);
+    }
+    private void renderApps(){
+        LinearLayout title=row();
+        TextView name=label("Все приложения",36,true);
+        title.addView(name,new LinearLayout.LayoutParams(0,-2,1));
+        connection=label(status,18,false);title.addView(connection);
+        body.addView(title);spacer(body,22);
+        LinearLayout list=column();ScrollView scroll=new ScrollView(this);
+        scroll.setFocusable(false);scroll.addView(list);
+        List<App> apps=installed();LinearLayout r=row();int cur=0;
+        LinearLayout settings=tile("settings","Настройки",null,()->go("settings"),false);
+        addWeight(r,settings,u(110),6);cur++;
+        for(App a:apps){
+            LinearLayout t=tile("apps",a.name,null,()->launch(a.pkg),false);
+            setOriginal(t,a,52);
+            t.setOnLongClickListener(v->{launcherDialog().setTitle(a.name).setItems(new String[]{"Закрепить в нижнем меню","О приложении"},(d,w)->{if(w==0)assignFavorite(a);else appDetails(a.pkg);}).show();return true;});
+            addWeight(r,t,u(110),6);cur++;
+            if(cur==5){finishAppRow(list,r,cur);spacer(list,10);r=row();cur=0;}
+        }
+        if(cur>0)finishAppRow(list,r,cur);
+        body.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        if(!settings.requestFocus()){
+            int epoch=renderEpoch;
+            settings.post(()->{if("apps".equals(screen)&&epoch==renderEpoch)settings.requestFocus();});
+        }
+    }
     private void assignFavorite(App a){launcherDialog().setTitle("Закрепить "+a.name).setItems(favoritePositions(),(d,w)->saveFavorite(favoriteOrder().charAt(w)-'0',a)).show();}
     private void saveFavorite(int index,App a){prefs.edit().putString("fav_pkg_"+index,a.pkg).putString("fav_label_"+index,a.name).apply();String helper="input_text.fntv_favorite_"+(index+1);if(index<4||ha.state(helper)!=null)writeHelper(helper,a.pkg);toast("Добавлено в избранное");if(screen.equals("home")){dockFocus=index;render();}else if(screen.equals("settings"))render();}
     private void chooseFavorite(int index){List<App> apps=installed();if(apps.isEmpty()){toast("Нет приложений");return;}String[] labels=new String[apps.size()];for(int i=0;i<apps.size();i++)labels[i]=apps.get(i).name;launcherDialog().setTitle("Выбрать приложение").setItems(labels,(d,w)->{saveFavorite(index,apps.get(w));}).show();}
@@ -637,28 +672,14 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
             if(haEnabled())addWeatherSourceSettings(l);
             break;
         case 3:
-        if(personalWallAvailable){
-            boolean on=personalWallEnabled();
-            option(l,"Фудзи · четыре сезона",on?"Встроенный набор включён":"Выключен",()->{
-                prefs.edit().putBoolean("personal_wall",!on).apply();wallKey="";wallNext=0;wallHoldUntil=0;render();
-            });
-            if(on){
+            wallInfo=option(l,"Наборы обоев",wallMenuStatus(),this::chooseWallpaperSource);
+            if(WallpaperChoice.HA.equals(wallSelection())&&haEnabled()){
+                chooseOption(l,"Режим обоев HAOS","wall_mode","wallpaper",WallpaperPolicy.MODES);
                 chooseOption(l,"Сезон обоев","wall_season","wallpaper_season",WallpaperPolicy.SEASONS);
-                option(l,"День или ночь",prefs.getString("personal_wall_phase",WallpaperPolicy.AUTO),()->launcherDialog().setTitle("День или ночь")
-                    .setItems(new String[]{WallpaperPolicy.AUTO,"День","Ночь"},(d,w)->{
-                        prefs.edit().putString("personal_wall_phase",new String[]{WallpaperPolicy.AUTO,"День","Ночь"}[w]).apply();
-                        wallKey="";wallNext=0;wallHoldUntil=0;render();
-                    }).show());
-                break;
+                chooseOption(l,"Время суток обоев","wall_time","wallpaper_time",WallpaperPolicy.TIMES);
+                chooseOption(l,"Погода обоев","wall_weather","wallpaper_weather",WallpaperPolicy.WEATHERS);
+                option(l,"Обновить каталог HAOS",wallStatus,()->{wallStoreRefresh=true;wallKey="";wallNext=0;checkWallpaper();toast("Обновление каталога");});
             }
-        }
-        chooseOption(l,"Обои","wall_mode","wallpaper",WallpaperPolicy.MODES);
-        option(l,"Наборы обоев",packBusy?"Загрузка…":prefs.getBoolean("wall_pack_enabled",false)?WallpaperPack.TITLE:"Выбрать",this::showWallpaperPacks);
-        chooseOption(l,"Источник обоев","wall_source","wallpaper_source",WallpaperPolicy.SOURCES);
-        chooseOption(l,"Сезон обоев","wall_season","wallpaper_season",WallpaperPolicy.SEASONS);
-        chooseOption(l,"Время суток обоев","wall_time","wallpaper_time",WallpaperPolicy.TIMES);
-        chooseOption(l,"Погода обоев","wall_weather","wallpaper_weather",WallpaperPolicy.WEATHERS);
-        wallInfo=option(l,"Обновить каталог обоев",wallStatus,()->{wallStoreRefresh=true;wallKey="";wallNext=0;checkWallpaper();toast("Обновление каталога");});
             break;
         case 4:
         option(l,"Функции HAOS",haEnabled()?"Включены":"Выключены",()->{
@@ -683,7 +704,10 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
         option(l,"О Nekovia TV","Логотип и версия",this::about);
             break;
         }
-        if(l.getChildCount()>0)firstSetting=l.getChildAt(0);
+        if(l.getChildCount()>0){
+            firstSetting=l.getChildAt(0);
+            firstSetting.setOnKeyListener((v,key,event)->key==KeyEvent.KEYCODE_DPAD_UP);
+        }
         panel.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         refreshReleaseUi();refreshSyncUi();
     }
@@ -890,35 +914,110 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
         String ico=c.contains("snow")?"snow":c.contains("rain")||c.contains("pour")?"rain":c.equals("sunny")?"sun":c.equals("clear-night")?"moon":"cloud";
         if(old instanceof Icons)((Icons)old).setKind(ico);
     }
-    private void selectWallpaperPack(boolean use){
-        prefs.edit().putBoolean("wall_pack_enabled",use).apply();wallKey="";wallNext=0;render();
+    private static final String WALL_SELECTION="wall_selection_v2",OWN_TOKEN="wall_own_token";
+    private static final int WALL_PICK=6821;
+    private String wallSelection(){
+        boolean legacyHa=haEnabled()&&!prefs.getString("ha_url","").isEmpty()
+            &&WallpaperPolicy.SOURCES[0].equals(prefs.getString("wall_source",WallpaperPolicy.SOURCES[0]));
+        return WallpaperChoice.resolve(prefs.getString(WALL_SELECTION,""),prefs.getBoolean("personal_wall",true),
+            prefs.getBoolean("wall_pack_enabled",false),legacyHa);
     }
-    private void showWallpaperPacks(){
-        if(packBusy){toast("Набор загружается");return;}
-        boolean saved=wallPack.ready();
-        String[] options=saved?new String[]{"Использовать «"+WallpaperPack.TITLE+"»","Использовать прежний источник","Удалить скачанный набор"}:
-            new String[]{"Скачать «"+WallpaperPack.TITLE+"» · 85 КБ","Использовать прежний источник"};
+    private String wallMenuStatus(){
+        if(packBusy)return "Подготовка…";
+        switch(wallSelection()){
+            case WallpaperChoice.FUJI:return fujiReady?WallpaperPack.FUJI_TITLE:"Фудзи · нужно скачать";
+            case WallpaperChoice.AURORA:return auroraReady?WallpaperPack.TITLE:"Сияние · нужно скачать";
+            case WallpaperChoice.HA:return haEnabled()?"HAOS · "+wallStatus:"HAOS выключен · стандартный фон";
+            case WallpaperChoice.LOCAL:return localWalls.ready(prefs.getString(OWN_TOKEN,""))?"Свои обои · офлайн":"Выберите файл";
+            default:return "Стандартный фон";
+        }
+    }
+    private void selectWall(String source){
+        prefs.edit().putString(WALL_SELECTION,source).apply();
+        wallKey="";wallWanted="";wallNext=0;wallHoldUntil=0;wallStatus="Ожидание";
+        render();
+    }
+
+    private void chooseWallpaperSource(){
+        if(packBusy){toast("Дождитесь подготовки обоев");return;}
+        boolean hasHa=haEnabled();
+        String[] options=hasHa?new String[]{"Скачать с GitHub","Home Assistant (HAOS)","Свой ZIP или картинка"}:
+            new String[]{"Скачать с GitHub","Свой ZIP или картинка"};
         launcherDialog().setTitle("Наборы обоев").setItems(options,(dialog,index)->{
-            if(index==1){selectWallpaperPack(false);return;}
-            if(index==0&&saved){selectWallpaperPack(true);return;}
-            if(index==2){
-                launcherDialog().setTitle("Удалить набор с телевизора?").setNegativeButton("Отмена",null).setPositiveButton("Удалить",(d,w)->{
-                    if(foreground&&!isDestroyed()&&wallPack.remove())selectWallpaperPack(false);else toast("Не удалось удалить набор");
-                }).show();return;
+            if(index==0){showGithubWallpacks();return;}
+            if(hasHa&&index==1){
+                if(prefs.getString("ha_url","").trim().isEmpty()){toast("Сначала подключите Home Assistant");return;}
+                selectWall(WallpaperChoice.HA);return;
             }
-            packBusy=true;render();toast("Скачиваю набор обоев");
-            pictures.execute(()->{
-                boolean ok=false;
-                try{wallPack.install();ok=true;}catch(Exception ignored){}
-                final boolean finished=ok;
-                ui.post(()->{if(isDestroyed())return;packBusy=false;
-                    if(finished){selectWallpaperPack(true);toast("Обои готовы и работают без интернета");}
-                    else{render();toast("Не удалось скачать или проверить набор");}
-                });
-            });
-        }).setNegativeButton("Закрыть",null).show();
+            showOwnWallOptions();
+        }).setNeutralButton("Стандартный фон",(d,w)->selectWall(WallpaperChoice.BUILTIN))
+            .setNegativeButton("Закрыть",null).show();
     }
-    private boolean personalWallEnabled(){return personalWallAvailable&&prefs.getBoolean("personal_wall",true);}
+    private void showGithubWallpacks(){
+        String[] choices={WallpaperPack.FUJI_TITLE+(fujiReady?" · скачан":" · 1,35 МБ"),WallpaperPack.TITLE+(auroraReady?" · скачан":" · 85 КБ")};
+        launcherDialog().setTitle("Скачать с GitHub").setItems(choices,(d,w)->openGithubWallpack(w==0))
+            .setNegativeButton("Назад",(d,w)->chooseWallpaperSource()).show();
+    }
+    private void openGithubWallpack(boolean fuji){
+        String source=fuji?WallpaperChoice.FUJI:WallpaperChoice.AURORA;
+        WallpaperPack pack=fuji?fujiPack:wallPack;
+        if(fuji?fujiReady:auroraReady){selectWall(source);return;}
+        packBusy=true;render();toast("Скачиваю набор обоев");
+        pictures.execute(()->{
+            boolean ok=false;
+            try{pack.install();ok=true;}catch(Exception ignored){}
+            final boolean done=ok;
+            ui.post(()->{
+                if(isDestroyed())return;packBusy=false;
+                if(done){
+                    if(fuji)fujiReady=true;else auroraReady=true;
+                    selectWall(source);toast("Обои готовы и работают без интернета");
+                }else{render();toast("Не удалось скачать или проверить набор");}
+            });
+        });
+    }
+    private void showOwnWallOptions(){
+        boolean ready=localWalls.ready(prefs.getString(OWN_TOKEN,""));
+        if(!ready){pickWallpaperFile();return;}
+        launcherDialog().setTitle("Свои обои").setItems(new String[]{"Использовать сохранённый файл","Выбрать другой файл"},(d,w)->{
+            if(w==0)selectWall(WallpaperChoice.LOCAL);else pickWallpaperFile();
+        }).setNegativeButton("Отмена",null).show();
+    }
+    private void pickWallpaperFile(){
+        String[] types={"application/zip","application/x-zip-compressed","image/webp","image/jpeg","image/png"};
+        Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES,types).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try{startActivityForResult(intent,WALL_PICK);}
+        catch(ActivityNotFoundException e){
+            intent.setAction(Intent.ACTION_GET_CONTENT);
+            try{startActivityForResult(intent,WALL_PICK);}
+            catch(ActivityNotFoundException unavailable){toast("На телевизоре нет приложения для выбора файлов");}
+        }
+    }
+    @Override protected void onActivityResult(int request,int result,Intent data){
+        super.onActivityResult(request,result,data);
+        if(request!=WALL_PICK||result!=RESULT_OK||data==null||data.getData()==null||packBusy)return;
+        Uri uri=data.getData();
+        String old=prefs.getString(OWN_TOKEN,"");
+        packBusy=true;render();
+        pictures.execute(()->{
+            String ref=null;
+            try{ref=localWalls.importUri(uri);}catch(Exception ignored){}
+            final String next=ref;
+            ui.post(()->{
+                if(isDestroyed()){if(next!=null)localWalls.delete(next);return;}
+                packBusy=false;
+                if(next==null){render();toast("Выберите ZIP с WebP или JPG, PNG, WebP");return;}
+                if(prefs.edit().putString(OWN_TOKEN,next).putString(WALL_SELECTION,WallpaperChoice.LOCAL).commit()){
+                    if(!old.isEmpty()&&!old.equals(next))pictures.execute(()->localWalls.delete(old));
+                    selectWall(WallpaperChoice.LOCAL);toast("Свои обои готовы");
+                }else{
+                    pictures.execute(()->localWalls.delete(next));
+                    render();toast("Не удалось сохранить обои");
+                }
+            });
+        });
+    }
     private void checkWallpaper(){
         if(wallpaper==null||!foreground||pictures.isShutdown())return;
         if(!wallDisplayed.isEmpty()&&!wallStoreRefresh&&SystemClock.elapsedRealtime()<wallHoldUntil)return;
@@ -929,13 +1028,16 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
         String period=WallpaperPolicy.time(hour,ha.isOnline()?sun.optDouble("elevation",Double.NaN):Double.NaN,sun.optBoolean("rising",hour<12),prefs.getString("wall_time",WallpaperPolicy.AUTO),mode);
         String weather=WallpaperPolicy.weather(weatherCondition(),season,prefs.getString("wall_weather",WallpaperPolicy.AUTO),mode);
         String url=prefs.getString("ha_url","");
-        boolean remote=!url.isEmpty()&&haEnabled()&&WallpaperPolicy.SOURCES[0].equals(prefs.getString("wall_source",WallpaperPolicy.SOURCES[0]));
-        boolean pack=prefs.getBoolean("wall_pack_enabled",false);
-        boolean decodeHd=getResources().getDisplayMetrics().widthPixels>=1600;
-        boolean personal=personalWallEnabled();
-        String phase=prefs.getString("personal_wall_phase",WallpaperPolicy.AUTO);
-        String asset=WallpaperPolicy.seasonalAsset(season,hour,phase);
-        String key=personal?"personal:"+asset:url+"|"+remote+"|"+pack+"|"+WallpaperPolicy.key(season,weather,period);wallWanted=key;
+        String source=wallSelection(),token=prefs.getString(OWN_TOKEN,"");
+        boolean remote=WallpaperChoice.HA.equals(source)&&haEnabled()&&!url.isEmpty();
+        boolean hd=getResources().getDisplayMetrics().widthPixels>=1600;
+        String suffix=WallpaperPolicy.seasonalAsset(season,hour,prefs.getString("personal_wall_phase",WallpaperPolicy.AUTO));
+        String fujiKey=suffix.substring("seasonal/".length(),suffix.length()-".webp".length());
+        String fallback=WallpaperPolicy.fallback(weather,period);
+        long halfHour=now.getTimeInMillis()/1_800_000L;
+        String key=source+"|"+(WallpaperChoice.FUJI.equals(source)?fujiKey:WallpaperChoice.LOCAL.equals(source)?token+"|"+season+"|"+hour+"|"+halfHour:
+            WallpaperChoice.AURORA.equals(source)?fallback:remote?url+"|"+WallpaperPolicy.key(season,weather,period):fallback);
+        wallWanted=key;
         long elapsed=SystemClock.elapsedRealtime();
         if(wallBusy||(!wallStoreRefresh&&key.equals(wallKey)&&elapsed<wallNext))return;
         wallKey=key;wallNext=elapsed+60_000L;wallBusy=true;
@@ -943,23 +1045,31 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
         String displayed=wallDisplayed;
         pictures.execute(()->{
             WallpaperStore.Result initial=null;
-            if(!personal&&displayed.isEmpty())initial=wallStore.bundled(WallpaperPolicy.fallback(weather,period),"");
-            if(initial!=null){final WallpaperStore.Result preview=initial;ui.post(()->{if(foreground&&!isDestroyed()&&key.equals(wallWanted)&&SystemClock.elapsedRealtime()>=wallHoldUntil)showWallpaper(preview);else if(preview.bitmap!=null)preview.bitmap.recycle();});}
-            WallpaperStore.Result result;
-            try{
-                if(refresh&&!personal)wallStore.forceRefresh();
-                String current=initial==null?displayed:initial.id;
-                result=personal?wallStore.seasonal(asset,current):pack?wallPack.load(WallpaperPolicy.fallback(weather,period),current,decodeHd):null;
-                if(result==null)result=wallStore.load(url,!personal&&remote,season,weather,period,current,foreground);
+            if(remote&&displayed.isEmpty())initial=wallStore.bundled(fallback,"");
+            if(initial!=null){
+                final WallpaperStore.Result preview=initial;
+                ui.post(()->{if(foreground&&!isDestroyed()&&key.equals(wallWanted)&&SystemClock.elapsedRealtime()>=wallHoldUntil)showWallpaper(preview);else if(preview.bitmap!=null)preview.bitmap.recycle();});
             }
-            catch(Exception e){result=wallStore.bundled(WallpaperPolicy.fallback(weather,period),displayed);}
-            final WallpaperStore.Result selected=result;
-            ui.post(()->{wallBusy=false;if(!isDestroyed()&&foreground&&key.equals(wallWanted)&&SystemClock.elapsedRealtime()>=wallHoldUntil)showWallpaper(selected);else{if(selected.bitmap!=null)selected.bitmap.recycle();wallNext=0;}if(!key.equals(wallWanted))checkWallpaper();});
+            String current=initial==null?displayed:initial.id;
+            WallpaperStore.Result loaded=null;
+            try{
+                if(WallpaperChoice.FUJI.equals(source))loaded=fujiPack.load(fujiKey,current,hd);
+                else if(WallpaperChoice.AURORA.equals(source))loaded=wallPack.load(fallback,current,hd);
+                else if(WallpaperChoice.LOCAL.equals(source))loaded=localWalls.load(token,season,hour,halfHour,current,hd);
+                else if(remote){if(refresh)wallStore.forceRefresh();loaded=wallStore.load(url,true,season,weather,period,current,foreground);}
+            }catch(Exception ignored){}
+            final WallpaperStore.Result selected=loaded!=null?loaded:wallStore.bundled(fallback,current);
+            ui.post(()->{
+                wallBusy=false;
+                if(!isDestroyed()&&foreground&&key.equals(wallWanted)&&SystemClock.elapsedRealtime()>=wallHoldUntil)showWallpaper(selected);
+                else{if(selected.bitmap!=null)selected.bitmap.recycle();wallNext=0;}
+                if(!key.equals(wallWanted))checkWallpaper();
+            });
         });
     }
     private void showWallpaper(WallpaperStore.Result result){
         if(result.bitmap!=null){wallpaper.setImageBitmap(result.bitmap);wallDisplayed=result.id;wallpaper.setAlpha(0.7f);wallpaper.animate().alpha(1f).setDuration(450).start();}
-        wallStatus=result.status;if(wallInfo!=null)wallInfo.setText(wallStatus+"  ›");
+        wallStatus=result.status;if(wallInfo!=null)updateText(wallInfo,wallMenuStatus()+"  ›");
     }
     private int idleHide(){return prefs.getInt("hide",2);}
     private void resetIdle(){if(!screen.equals("home"))return;ambient=false;dimmed=false;standbyRequested=false;lastPosition=-1;if(dock!=null)dock.setVisibility(View.VISIBLE);if(quick!=null)quick.setVisibility(View.VISIBLE);refreshReleaseUi();if(header!=null){header.animate().cancel();header.setTranslationY(0);header.setTranslationX(0);}if(networkButtons!=null)networkButtons.setVisibility(View.VISIBLE);refreshLive();shade.setBackground(homeShade());if(television)getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);}
