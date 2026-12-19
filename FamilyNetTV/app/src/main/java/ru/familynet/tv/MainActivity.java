@@ -24,7 +24,21 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
     private static final String[] SETTINGS_NAMES={"Приложения","Главный экран","Часы и погода","Обои","Умный дом","Обновления"};
     private static final String[] SETTINGS_ICONS={"apps","home","temp","photo","light","info"};
     private static final String[] SETTINGS_HINTS={"Избранное и запуск приложений","Размер карточек и защита экрана","Источники погоды и населённый пункт","Фон главного экрана и наборы обоев","Подключение и устройства Home Assistant","Канал, проверка версии и информация"};
-    private int settingsSection,settingsNavId=View.NO_ID;private View firstSetting;private LinearLayout settingsPanel;private final View[] sectionButtons=new View[SETTINGS_NAMES.length];
+    private int settingsSection,settingsNavId=View.NO_ID,visibleSettingsSection=-1;
+    private View firstSetting;
+    private FrameLayout settingsPanel;
+    private final View[] sectionButtons=new View[SETTINGS_NAMES.length];
+    private final SettingsPane[] settingsPanes=new SettingsPane[SETTINGS_NAMES.length];
+    private static final class SettingsPane {
+        final LinearLayout content;
+        final ScrollView scroll;
+        final View first;
+        final TextView update,wall,sync;
+        SettingsPane(LinearLayout content,ScrollView scroll,View first,TextView update,TextView wall,TextView sync){
+            this.content=content;this.scroll=scroll;this.first=first;
+            this.update=update;this.wall=wall;this.sync=sync;
+        }
+    }
     private static final String DEFAULT_PAIR_URL="", REFRESH="ha_refresh_encrypted";
     private static final String[] ROOMS={"Гостиная","Кухня","Спальня","Детская","Коридор","Ванная"};
     private static final String[] ROOM_KEYS={"living","kitchen","bedroom","kids","hall","bath"};
@@ -164,7 +178,10 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
         if(body==null)return;
         if(dockMenu!=null){dockMenu.dismiss();dockMenu=null;}
         if(screen.equals("settings")&&settingsScroll!=null){settingsY=settingsScroll.getScrollY();View focused=root.findFocus();if(focused!=null&&focused.getTag() instanceof String){String tag=(String)focused.getTag();if(tag.startsWith("setting:")||tag.startsWith("section:"))settingsFocus=tag;}}
-        String restoreFocus=settingsFocus;int restoreY=settingsY;int epoch=++renderEpoch;settingsScroll=null;syncInfo=null;remoteStatus=null;updateChip=null;
+        String restoreFocus=settingsFocus;int restoreY=settingsY;int epoch=++renderEpoch;
+        settingsPanel=null;visibleSettingsSection=-1;firstSetting=null;
+        Arrays.fill(settingsPanes,null);Arrays.fill(sectionButtons,null);
+        settingsScroll=null;syncInfo=null;remoteStatus=null;updateChip=null;
         body.removeAllViews();live.clear();wallInfo=null;clock=null;date=null;weather=null;weatherDesc=null;connection=null;header=null;dock=null;quick=null;netIcon=null;networkButtons=null;weatherCredit=null;
         body.setPadding(u(42),u(35),u(42),u(35));
         root.setBackgroundColor(0xff172335);shade.setBackground(screen.equals("home")?homeShade():new android.graphics.drawable.ColorDrawable(screen.equals("settings")?0x380b1320:0x900b1320));
@@ -177,7 +194,8 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
         refreshClock();refreshLive();checkWallpaper();resetIdle();refreshSyncUi();
         if(screen.equals("settings")&&settingsScroll!=null){
             ScrollView scroll=settingsScroll;
-            View saved="first-option".equals(restoreFocus)?firstSetting:body.findViewWithTag(restoreFocus);
+            SettingsPane active=visibleSettingsSection<0?null:settingsPanes[visibleSettingsSection];
+            View saved="first-option".equals(restoreFocus)?firstSetting:restoreFocus.startsWith("setting:")&&active!=null?active.content.findViewWithTag(restoreFocus):body.findViewWithTag(restoreFocus);
             View target=saved==null?body.findViewWithTag("section:"+settingsSection):saved;
             if(target!=null)target.requestFocus();
             scroll.post(()->{if(epoch!=renderEpoch||scroll!=settingsScroll)return;
@@ -602,8 +620,8 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
         if(settingsPanel==null||!screen.equals("settings"))return;
         if(section!=settingsSection){
             settingsSection=section;settingsY=0;settingsFocus="section:"+section;
-            settingsNavId=sectionButtons[section].getId();
-            fillSettingsPanel(settingsPanel);
+            activateSettingsPane(section);
+            if(settingsScroll!=null)settingsScroll.scrollTo(0,0);
         }
         paintSettingsRail();
         if(options&&firstSetting!=null)firstSetting.requestFocus();
@@ -634,15 +652,36 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
             LinearLayout.LayoutParams ep=new LinearLayout.LayoutParams(-1,u(53));ep.bottomMargin=u(5);rail.addView(entry,ep);
         }
         shell.addView(rail,new LinearLayout.LayoutParams(u(260),-1));
-        LinearLayout panel=column();panel.setPadding(u(18),u(16),u(18),u(10));
-        panel.setBackground(settingsSurface(0xc5162037,0x37bbd2f3,20));
-        LinearLayout.LayoutParams pp=new LinearLayout.LayoutParams(0,-1,1);pp.leftMargin=u(8);shell.addView(panel,pp);
-        fillSettingsPanel(panel);
+        FrameLayout host=new FrameLayout(this);host.setPadding(u(18),u(16),u(18),u(10));
+        host.setBackground(settingsSurface(0xc5162037,0x37bbd2f3,20));
+        LinearLayout.LayoutParams pp=new LinearLayout.LayoutParams(0,-1,1);pp.leftMargin=u(8);shell.addView(host,pp);
+        settingsPanel=host;
+        activateSettingsPane(settingsSection);
         body.addView(shell,new LinearLayout.LayoutParams(-1,0,1));
-        settingsPanel=panel;paintSettingsRail();
+        paintSettingsRail();
     }
+    private void activateSettingsPane(int section){
+        SettingsPane next=settingsPanes[section];
+        if(next==null){
+            settingsNavId=sectionButtons[section].getId();
+            LinearLayout content=column();content.setVisibility(View.INVISIBLE);
+            fillSettingsPanel(content);
+            next=new SettingsPane(content,settingsScroll,firstSetting,remoteStatus,wallInfo,syncInfo);
+            settingsPanes[section]=next;
+            settingsPanel.addView(content,new FrameLayout.LayoutParams(-1,-1));
+        }
+        if(visibleSettingsSection>=0&&visibleSettingsSection!=section)
+            settingsPanes[visibleSettingsSection].content.setVisibility(View.INVISIBLE);
+        visibleSettingsSection=section;
+        settingsNavId=sectionButtons[section].getId();
+        settingsScroll=next.scroll;firstSetting=next.first;remoteStatus=next.update;wallInfo=next.wall;syncInfo=next.sync;
+        next.content.setVisibility(View.VISIBLE);
+        if(wallInfo!=null)updateText(wallInfo,wallMenuStatus()+"  ›");
+        refreshReleaseUi();refreshSyncUi();
+    }
+
     private void fillSettingsPanel(LinearLayout panel){
-        panel.removeAllViews();firstSetting=null;remoteStatus=null;wallInfo=null;syncInfo=null;
+        firstSetting=null;remoteStatus=null;wallInfo=null;syncInfo=null;
         panel.addView(label(SETTINGS_NAMES[settingsSection],33,true));panel.addView(label(SETTINGS_HINTS[settingsSection],19,false));spacer(panel,12);
         ScrollView scroll=new ScrollView(this);settingsScroll=scroll;scroll.setFocusable(false);scroll.setClipToPadding(false);
         LinearLayout l=column();scroll.addView(l,new ScrollView.LayoutParams(-1,-2));
@@ -692,7 +731,6 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
             break;
         case 5:
         remoteStatus=option(l,"Обновить с GitHub","Проверить",()->{if(release!=null)downloadUpdate();else online.check(installedVersion(),true,this::toast);});
-        refreshReleaseUi();
         option(l,"Канал обновлений",prefs.getBoolean("github_beta",false)?"Бета":"Стабильный",()->{
             if(downloading){toast("Дождитесь загрузки обновления");return;}
             launcherDialog().setTitle("Канал обновлений").setSingleChoiceItems(new String[]{"Стабильный","Бета"},prefs.getBoolean("github_beta",false)?1:0,(dlg,which)->{
@@ -704,13 +742,43 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
         option(l,"О Nekovia TV","Логотип и версия",this::about);
             break;
         }
-        if(l.getChildCount()>0){
-            firstSetting=l.getChildAt(0);
-            firstSetting.setOnKeyListener((v,key,event)->key==KeyEvent.KEYCODE_DPAD_UP);
-        }
+        bindSettingsDpad(l);
         panel.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-        refreshReleaseUi();refreshSyncUi();
     }
+    private static boolean eligibleSetting(View v){
+        return v.isFocusable()&&v.isEnabled()&&v.getVisibility()==View.VISIBLE;
+    }
+
+    private void bindSettingsDpad(LinearLayout list){
+        for(int i=0;i<list.getChildCount();i++){
+            View row=list.getChildAt(i);
+            if(!eligibleSetting(row))continue;
+            if(firstSetting==null)firstSetting=row;
+            final int from=i;
+            row.setOnKeyListener((v,key,event)->{
+                if(key!=KeyEvent.KEYCODE_DPAD_UP&&key!=KeyEvent.KEYCODE_DPAD_DOWN)return false;
+                if(event.getAction()==KeyEvent.ACTION_DOWN){
+                    int step=key==KeyEvent.KEYCODE_DPAD_UP?-1:1;
+                    int count=list.getChildCount();
+                    int index=SettingsFocus.next(from,step,count);
+                    while(index!=from){
+                        View destination=list.getChildAt(index);
+                        if(eligibleSetting(destination)&&destination.requestFocus()){
+                            Rect bounds=new Rect();destination.getDrawingRect(bounds);
+                            destination.requestRectangleOnScreen(bounds,true);
+                            break;
+                        }
+                        int following=SettingsFocus.next(index,step,count);
+                        if(following==index)break;
+                        index=following;
+                    }
+                }
+                // Consume at both boundaries. Left is still delegated to Android's explicit rail target.
+                return true;
+            });
+        }
+    }
+
     private void chooseFavoriteSlot(boolean icon){
         String order=favoriteOrder();String[] choices=new String[favoriteCount()];
         for(int pos=0;pos<choices.length;pos++)choices[pos]=(pos+1)+". "+favoriteName(order.charAt(pos)-'0');
@@ -744,7 +812,7 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
     }
     private static final String[] SYNC_HELPERS={"input_number.fntv_opacity","input_number.fntv_size","input_number.fntv_hide","input_number.fntv_dim","input_number.fntv_sleep","input_select.fntv_wallpaper","input_select.fntv_wallpaper_source","input_select.fntv_wallpaper_season","input_select.fntv_wallpaper_time","input_select.fntv_wallpaper_weather","input_text.fntv_favorite_1","input_text.fntv_favorite_2","input_text.fntv_favorite_3","input_text.fntv_favorite_4","input_text.fntv_room_living","input_text.fntv_room_kitchen","input_text.fntv_room_bedroom","input_text.fntv_room_kids","input_text.fntv_room_hall","input_text.fntv_room_bath","input_text.fntv_weather","input_text.fntv_tv","input_text.fntv_scene_cinema","input_text.fntv_scene_night","input_text.fntv_scene_off","input_boolean.fntv_auto_standby"};
     private String syncSummary(){if(!prefs.getBoolean("sync",true))return "Только ТВ";int found=0;for(String id:SYNC_HELPERS)if(ha.state(id)!=null)found++;if(!ha.isOnline())return settingsSync.size()>0?"Нет связи · ожидают "+settingsSync.size():status;if(settingsSync.size()>0)return "Ожидают подтверждения: "+settingsSync.size();return found+" / "+SYNC_HELPERS.length+(found==SYNC_HELPERS.length?" · готовы":" · нет помощников");}
-    private void refreshSyncUi(){if(syncInfo!=null)syncInfo.setText(syncSummary()+"  ›");}
+    private void refreshSyncUi(){if(syncInfo!=null)updateText(syncInfo,syncSummary()+"  ›");}
     private void writeHelper(String entity,Object value){if(!haEnabled()||!prefs.getBoolean("sync",true))return;settingsSync.put(entity,value);flushSettings();}
     private void flushSettings(){
         if(!haEnabled()||!prefs.getBoolean("sync",true)||!ha.isOnline()){refreshSyncUi();return;}
@@ -1098,7 +1166,7 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
     @Override public void onRelease(ReleaseUpdate.Info next){release=next;refreshReleaseUi();}
     private void refreshReleaseUi(){
         if(updateChip!=null)updateChip.setVisibility(release!=null&&!ambient?View.VISIBLE:View.GONE);
-        if(remoteStatus!=null)remoteStatus.setText((downloading?"Загрузка…":release==null?"Проверить":release.name)+"  ›");
+        if(remoteStatus!=null)updateText(remoteStatus,(downloading?"Загрузка…":release==null?"Проверить":release.name)+"  ›");
     }
     private void beginPairing(){
         launcherDialog().setTitle("Подключить HAOS по QR")
