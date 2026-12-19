@@ -32,13 +32,31 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
     private static final String[][] ROOM_WORDS={{"гостиная","гостин","living"},{"кухня","кухн","kitchen"},{"спальня","спальн","bedroom"},{"детская","детск","kids","child"},{"коридор","прихож","hall","corridor"},{"ванная","ванн","туалет","bath","санузел"}};
     private final Handler ui=new Handler(Looper.getMainLooper());
     private final ExecutorService pictures=Executors.newSingleThreadExecutor(), forecastIo=Executors.newSingleThreadExecutor();
+    private final ExecutorService appIcons=Executors.newSingleThreadExecutor();
+    private final android.util.LruCache<String,Bitmap> iconCache=new android.util.LruCache<String,Bitmap>(1536*1024){
+        @Override protected int sizeOf(String key,Bitmap image){return image.getAllocationByteCount();}
+    };
+    private List<App> appsCache;
+    private Map<String,App> appsByPackage;
+    private volatile int iconGeneration;
+    private boolean watchingPackages;
+    private long cachedVersion=Long.MIN_VALUE,formattedMinute=Long.MIN_VALUE;
+    private String clockLabel="",dateLabel="";
+    private final SimpleDateFormat timeFormat=new SimpleDateFormat("HH:mm",new Locale("ru","RU"));
+    private final SimpleDateFormat dayFormat=new SimpleDateFormat("EEEE, d MMMM",new Locale("ru","RU"));
+    private final BroadcastReceiver packageChanges=new BroadcastReceiver(){
+        @Override public void onReceive(Context context,Intent intent){
+            appsCache=null;appsByPackage=null;
+            synchronized(iconCache){iconGeneration++;iconCache.evictAll();}
+        }
+    };
     private long nextForecast,haReadyUntil,networkNext; private boolean forecastBusy; private int forecastGeneration, dockFocus;
     private WeatherSource.Sample webWeather; private Icons netIcon; private View networkButtons,weatherCredit;
     private PopupWindow dockMenu; private int movingFavorite=-1, moveConsumedKey=-1; private String movingOrder;
     private final ArrayList<Runnable> live=new ArrayList<>();
     private SharedPreferences prefs;private HaClient ha;private OnlineFeatures online;private WallpaperStore wallStore;private WallpaperPack wallPack;private boolean packBusy,personalWallAvailable;
     private FrameLayout root;private TextView transientStatus;private ImageView wallpaper;private View shade;private LinearLayout body,header,dock,quick;
-    private TextView clock,date,weather,weatherDesc,connection,wallInfo,syncInfo;private ScrollView settingsScroll;private String settingsFocus="";private int settingsY,renderEpoch;
+    private TextView clock,date,weather,weatherDesc,connection,wallInfo,syncInfo;private ScrollView settingsScroll;private String settingsFocus="";private int settingsY;private volatile int renderEpoch;
     private final SettingsSync settingsSync=new SettingsSync();private final Set<String> sendingSettings=new HashSet<>();private boolean television;
     private String screen="home",status="Настройте HAOS",wallKey="";
     private volatile boolean foreground=false;private boolean ambient=false,dimmed=false,standbyRequested=false,firstFetch=true,wallBusy=false;
@@ -61,6 +79,7 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
         root.addView(wallpaper,new FrameLayout.LayoutParams(-1,-1));shade=new View(this);root.addView(shade,new FrameLayout.LayoutParams(-1,-1));
         body=new LinearLayout(this);body.setOrientation(LinearLayout.VERTICAL);root.addView(body,new FrameLayout.LayoutParams(-1,-1));setContentView(root);
         root.addOnLayoutChangeListener((v,l,t,r,bt,ol,ot,or,ob)->{if((r-l)!=(or-ol)||(bt-t)!=(ob-ot)){scale=HomeViewport.scale(r-l,bt-t);render();}});
+        watchPackages();
         configureOnline(null);
         render();
     }
@@ -78,7 +97,19 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
         if(!wallDisplayed.isEmpty()){wallHoldUntil=SystemClock.elapsedRealtime()+8000;wallWanted=wallKey;}
     }
     @Override protected void onPause(){foreground=false;ui.removeCallbacks(tick);ui.removeCallbacks(hideStatus);hideStatus.run();ha.pause();super.onPause();}
-    @Override protected void onDestroy(){closePairing();pictures.shutdownNow();forecastIo.shutdownNow();online.close();ha.destroy();super.onDestroy();}
+    private void watchPackages(){
+        IntentFilter filter=new IntentFilter();
+        filter.addAction(Intent.ACTION_PACKAGE_ADDED);filter.addAction(Intent.ACTION_PACKAGE_REMOVED);
+        filter.addAction(Intent.ACTION_PACKAGE_CHANGED);filter.addAction(Intent.ACTION_PACKAGE_REPLACED);
+        filter.addDataScheme("package");
+        try{registerReceiver(packageChanges,filter);watchingPackages=true;}catch(RuntimeException ignored){}
+    }
+    @Override protected void onDestroy(){
+        if(watchingPackages)unregisterReceiver(packageChanges);
+        synchronized(iconCache){iconGeneration++;iconCache.evictAll();}
+        closePairing();pictures.shutdownNow();forecastIo.shutdownNow();appIcons.shutdownNow();
+        online.close();ha.destroy();super.onDestroy();
+    }
     @Override public void onWindowFocusChanged(boolean hasFocus){super.onWindowFocusChanged(hasFocus);if(hasFocus)immersive();}
     @Override public boolean dispatchTouchEvent(MotionEvent e){
         if(e.getActionMasked()==MotionEvent.ACTION_DOWN){
@@ -109,7 +140,7 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
             boolean nav=e.getKeyCode()==KeyEvent.KEYCODE_DPAD_UP||e.getKeyCode()==KeyEvent.KEYCODE_DPAD_DOWN||e.getKeyCode()==KeyEvent.KEYCODE_DPAD_LEFT||e.getKeyCode()==KeyEvent.KEYCODE_DPAD_RIGHT||e.getKeyCode()==KeyEvent.KEYCODE_DPAD_CENTER||e.getKeyCode()==KeyEvent.KEYCODE_ENTER||e.getKeyCode()==KeyEvent.KEYCODE_BACK;
             userAt=SystemClock.elapsedRealtime();
             if(ambient&&nav){resetIdle();if(dock!=null&&dock.getChildCount()>0)dock.getChildAt(0).requestFocus();return true;}
-            resetIdle();
+            if(ambient||dimmed||standbyRequested)resetIdle();
         }return super.dispatchKeyEvent(e);
     }
     @Override public void onBackPressed(){if(movingFavorite>=0){finishMove(false);return;}if(screen.startsWith("room:")||screen.equals("lights")||screen.equals("climate"))go("house");else if(!screen.equals("home"))go("home");else if(!ambient){userAt=SystemClock.elapsedRealtime()-idleHide()*60000L;applyIdle();}}
@@ -119,7 +150,13 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
     private LinearLayout row(){LinearLayout r=new LinearLayout(this);r.setOrientation(LinearLayout.HORIZONTAL);r.setGravity(Gravity.CENTER_VERTICAL);return r;}
     private LinearLayout column(){LinearLayout r=new LinearLayout(this);r.setOrientation(LinearLayout.VERTICAL);return r;}
     private GradientDrawable surface(boolean focused,int radius){int opacity=prefs.getInt("opacity",75);GradientDrawable d=new GradientDrawable();d.setColor(Color.argb(Math.round(2.55f*opacity),26,32,43));d.setCornerRadius(u(radius));d.setStroke(u(focused?3:1),focused?0xfff0f3f7:0x36ffffff);return d;}
-    private void focus(View v,int radius,Runnable action){v.setFocusable(true);v.setClickable(true);v.setBackground(surface(false,radius));v.setOnFocusChangeListener((x,f)->{x.setBackground(surface(f,radius));if(f&&screen.equals("settings")&&x.getTag() instanceof String&&((String)x.getTag()).startsWith("setting:"))settingsFocus=(String)x.getTag();});v.setOnClickListener(x->{if(screen.equals("settings")&&x.getTag() instanceof String&&((String)x.getTag()).startsWith("setting:"))settingsFocus=(String)x.getTag();action.run();});}
+    private android.graphics.drawable.StateListDrawable focusBackground(GradientDrawable active, GradientDrawable normal){
+        android.graphics.drawable.StateListDrawable state=new android.graphics.drawable.StateListDrawable();
+        state.addState(new int[]{android.R.attr.state_focused},active);
+        state.addState(new int[0],normal);
+        return state;
+    }
+    private void focus(View v,int radius,Runnable action){v.setFocusable(true);v.setClickable(true);v.setBackground(focusBackground(surface(true,radius),surface(false,radius)));v.setOnFocusChangeListener((x,f)->{if(f&&screen.equals("settings")&&x.getTag() instanceof String&&((String)x.getTag()).startsWith("setting:"))settingsFocus=(String)x.getTag();});v.setOnClickListener(x->{if(screen.equals("settings")&&x.getTag() instanceof String&&((String)x.getTag()).startsWith("setting:"))settingsFocus=(String)x.getTag();action.run();});}
     private void addWeight(LinearLayout parent,View child,int height,int gap){LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,height,1);lp.leftMargin=u(gap);lp.rightMargin=u(gap);parent.addView(child,lp);}
     private void pushSpace(LinearLayout l){l.addView(new View(this),new LinearLayout.LayoutParams(-1,0,1));}
     private void spacer(LinearLayout l,int height){l.addView(new View(this),new LinearLayout.LayoutParams(-1,u(height)));}
@@ -212,7 +249,7 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
             title.setEllipsize(android.text.TextUtils.TruncateAt.END);
             if(favorite)t.setOnLongClickListener(v->{if(movingFavorite<0)favoriteMenu(v,index);return true;});
             if(index==DOCK_APPS)t.setOnLongClickListener(v->{if(movingFavorite<0)go("settings");return true;});
-            t.setTag("dock:"+index);t.setOnFocusChangeListener((v,f)->{v.setBackground(f?dockFocusSurface(icon,index==movingFavorite):surface(false,20));if(f)dockFocus=index;});
+            t.setTag("dock:"+index);t.setBackground(focusBackground(dockFocusSurface(icon,index==movingFavorite),surface(false,20)));t.setOnFocusChangeListener((v,f)->{if(f)dockFocus=index;});
             addWeight(dock,t,h,visible>=7?4:6);
         }
         if(movingFavorite>=0){
@@ -318,16 +355,27 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
     private void runConfigured(String kind){String eid=prefs.getString("scene_"+kind,"");if(eid.startsWith("scene.")||eid.startsWith("script.")){ha.service(eid.split("\\.")[0],"turn_on",eid,null);}else toast("Привяжите сценарий в настройках HAOS");}
     private void editRoom(int idx){String existing=String.join(",",roomEntities(idx));edit("Устройства: "+ROOMS[idx],"entity_id через запятую",existing,false,v->{prefs.edit().putString("room_"+idx,v).apply();writeHelper("input_text.fntv_room_"+ROOM_KEYS[idx],v);render();});}
 
-    private static final class App {final String pkg,name;final ResolveInfo info;App(String p,String n,ResolveInfo i){pkg=p;name=n;info=i;}}
+    private static final class App {final String pkg,name,sortKey;final ResolveInfo info;App(String p,String n,ResolveInfo i,Locale locale){pkg=p;name=n;info=i;sortKey=n.toLowerCase(locale);}}
     private List<App> installed(){
+        if(appsCache!=null)return appsCache;
         PackageManager pm=getPackageManager();Map<String,App> found=new LinkedHashMap<>();
-        for(String cat:new String[]{Intent.CATEGORY_LEANBACK_LAUNCHER,Intent.CATEGORY_LAUNCHER}){Intent q=new Intent(Intent.ACTION_MAIN).addCategory(cat);for(ResolveInfo ri:pm.queryIntentActivities(q,0)){String p=ri.activityInfo.packageName;if(p.equals(getPackageName()))continue;found.putIfAbsent(p,new App(p,ri.loadLabel(pm).toString(),ri));}}
-        ArrayList<App> a=new ArrayList<>(found.values());a.sort(Comparator.comparing(x->x.name.toLowerCase(ru)));return a;
+        for(String cat:new String[]{Intent.CATEGORY_LEANBACK_LAUNCHER,Intent.CATEGORY_LAUNCHER}){
+            Intent query=new Intent(Intent.ACTION_MAIN).addCategory(cat);
+            for(ResolveInfo info:pm.queryIntentActivities(query,0)){
+                String pkg=info.activityInfo.packageName;
+                if(pkg.equals(getPackageName())||found.containsKey(pkg))continue;
+                found.put(pkg,new App(pkg,info.loadLabel(pm).toString(),info,ru));
+            }
+        }
+        ArrayList<App> sorted=new ArrayList<>(found.values());
+        sorted.sort(Comparator.comparing(app->app.sortKey));
+        appsByPackage=found;appsCache=Collections.unmodifiableList(sorted);
+        return appsCache;
     }
     private void renderApps(){heading("Все приложения");LinearLayout list=column();ScrollView scroll=new ScrollView(this);scroll.addView(list);List<App> apps=installed();LinearLayout r=row();int cur=0;
         LinearLayout settings=tile("settings","Настройки",null,()->go("settings"),false);addWeight(r,settings,u(110),6);cur++;
         for(App a:apps){LinearLayout t=tile("apps",a.name,null,()->launch(a.pkg),false);
-            try{android.graphics.drawable.Drawable icon=a.info.loadIcon(getPackageManager());if(icon!=null){ImageView image=new ImageView(this);image.setScaleType(ImageView.ScaleType.FIT_CENTER);image.setImageDrawable(icon);image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);t.removeViewAt(0);t.addView(image,0,new LinearLayout.LayoutParams(u(52),u(52)));}}catch(RuntimeException ignored){}t.setOnLongClickListener(v->{launcherDialog().setTitle(a.name).setItems(new String[]{"Закрепить в нижнем меню","О приложении"},(d,w)->{if(w==0)assignFavorite(a);else appDetails(a.pkg);}).show();return true;});addWeight(r,t,u(110),6);cur++;if(cur==5){list.addView(r);spacer(list,10);r=row();cur=0;}}
+             setOriginal(t,a,52);t.setOnLongClickListener(v->{launcherDialog().setTitle(a.name).setItems(new String[]{"Закрепить в нижнем меню","О приложении"},(d,w)->{if(w==0)assignFavorite(a);else appDetails(a.pkg);}).show();return true;});addWeight(r,t,u(110),6);cur++;if(cur==5){list.addView(r);spacer(list,10);r=row();cur=0;}}
         if(cur>0){while(cur++<5)addWeight(r,new View(this),u(110),6);list.addView(r);}body.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));}
     private void assignFavorite(App a){launcherDialog().setTitle("Закрепить "+a.name).setItems(favoritePositions(),(d,w)->saveFavorite(favoriteOrder().charAt(w)-'0',a)).show();}
     private void saveFavorite(int index,App a){prefs.edit().putString("fav_pkg_"+index,a.pkg).putString("fav_label_"+index,a.name).apply();String helper="input_text.fntv_favorite_"+(index+1);if(index<4||ha.state(helper)!=null)writeHelper(helper,a.pkg);toast("Добавлено в избранное");if(screen.equals("home")){dockFocus=index;render();}else if(screen.equals("settings"))render();}
@@ -342,7 +390,7 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
         return n<defaults.length?defaults[n]:n==DOCK_HOME?"home":"apps";
     }
     private void launchFavorite(int n){String pkg=favoritePackage(n);if(pkg.isEmpty()||!launch(pkg))chooseFavorite(n);}
-    private App findApp(String pkg){if(pkg.isEmpty())return null;for(App a:installed())if(a.pkg.equals(pkg))return a;return null;}
+    private App findApp(String pkg){if(pkg.isEmpty())return null;installed();return appsByPackage.get(pkg);}
     private String brandIcon(App a,String fallback){
         if(a==null)return fallback.equals("play")?"yt":fallback;
         String x=(a.pkg+" "+a.name).toLowerCase(ru);
@@ -358,11 +406,36 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
         if(a.name.equalsIgnoreCase("Anime"))return "anime";
         if(x.contains("immich"))return "photo";return fallback;
     }
-    private void setOriginal(LinearLayout tile,App app,int size){try{
-        ImageView i=new ImageView(this);i.setImageDrawable(app.info.loadIcon(getPackageManager()));i.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        i.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        tile.removeViewAt(0);tile.addView(i,0,new LinearLayout.LayoutParams(u(size),u(size)));
-    }catch(RuntimeException ignored){}}
+    private void setOriginal(LinearLayout tile,App app,int size){
+        final Icons target=(Icons)tile.getChildAt(0);
+        target.setLayoutParams(new LinearLayout.LayoutParams(u(size),u(size)));
+        final int edge=Math.max(40,Math.min(192,u(size)*2));
+        final String key=app.pkg+":"+app.info.activityInfo.name+":"+edge;
+        Bitmap cached=iconCache.get(key);
+        if(cached!=null){target.setOriginal(cached);return;}
+        final int epoch=renderEpoch,generation=iconGeneration;
+        final PackageManager pm=getPackageManager();
+        appIcons.execute(()->{
+            if(epoch!=renderEpoch||generation!=iconGeneration)return;
+            Bitmap image=iconCache.get(key);
+            if(image==null){
+                try{
+                    android.graphics.drawable.Drawable drawable=app.info.loadIcon(pm);
+                    if(drawable==null)return;
+                    image=Bitmap.createBitmap(edge,edge,Bitmap.Config.ARGB_8888);
+                    int iw=Math.max(1,drawable.getIntrinsicWidth()),ih=Math.max(1,drawable.getIntrinsicHeight());
+                    int w=edge,h=edge;
+                    if(iw>ih)h=Math.max(1,Math.round(edge*(float)ih/iw));
+                    else if(ih>iw)w=Math.max(1,Math.round(edge*(float)iw/ih));
+                    int left=(edge-w)/2,top=(edge-h)/2;
+                    drawable.setBounds(left,top,left+w,top+h);drawable.draw(new Canvas(image));
+                    synchronized(iconCache){if(generation==iconGeneration)iconCache.put(key,image);}
+                }catch(RuntimeException ignored){return;}
+            }
+            final Bitmap result=image;
+            ui.post(()->{if(epoch==renderEpoch&&generation==iconGeneration&&!isDestroyed()&&target.isAttachedToWindow())target.setOriginal(result);});
+        });
+    }
     private void appDetails(String pkg){if(pkg.isEmpty()){toast("Сначала выберите приложение");return;}
         try{startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.fromParts("package",pkg,null)));}
         catch(RuntimeException e){toast("Экран приложения недоступен в прошивке");}}
@@ -487,8 +560,7 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
     }
     private void paintSettingsRail(){
         for(int i=0;i<sectionButtons.length;i++){
-            View v=sectionButtons[i];if(v==null)continue;boolean focus=v.hasFocus();
-            v.setBackground(settingsSurface(focus?0xdd315c98:i==settingsSection?0xa0395f98:Color.TRANSPARENT,focus?0xffe6f0ff:Color.TRANSPARENT,12));
+            View v=sectionButtons[i];if(v!=null&&v.isSelected()!=(i==settingsSection))v.setSelected(i==settingsSection);
         }
     }
     private void showSettingsSection(int section,boolean options){
@@ -516,7 +588,11 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
             entry.addView(new Icons(this,SETTINGS_ICONS[n]),new LinearLayout.LayoutParams(u(24),u(24)));
             TextView name=label(SETTINGS_NAMES[n],20,true);name.setSingleLine();name.setEllipsize(android.text.TextUtils.TruncateAt.END);
             LinearLayout.LayoutParams title=new LinearLayout.LayoutParams(0,-2,1);title.leftMargin=u(10);entry.addView(name,title);
-            entry.setBackground(settingsSurface(active?0xa0395f98:Color.TRANSPARENT,Color.TRANSPARENT,12));
+            android.graphics.drawable.StateListDrawable sectionStyle=new android.graphics.drawable.StateListDrawable();
+            sectionStyle.addState(new int[]{android.R.attr.state_focused},settingsSurface(0xdd315c98,0xffe6f0ff,12));
+            sectionStyle.addState(new int[]{android.R.attr.state_selected},settingsSurface(0xa0395f98,Color.TRANSPARENT,12));
+            sectionStyle.addState(new int[0],settingsSurface(Color.TRANSPARENT,Color.TRANSPARENT,12));
+            entry.setBackground(sectionStyle);entry.setSelected(active);
             entry.setOnFocusChangeListener((v,f)->{if(f)showSettingsSection(section,false);else paintSettingsRail();});
             entry.setOnClickListener(v->showSettingsSection(section,true));
             entry.setOnKeyListener((v,key,e)->{if(key!=KeyEvent.KEYCODE_DPAD_RIGHT)return false;if(e.getAction()==KeyEvent.ACTION_DOWN&&e.getRepeatCount()==0)showSettingsSection(section,true);return true;});
@@ -797,10 +873,18 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
     }
     private String weatherCondition(){WeatherSource.Sample s=effectiveWeather();return s==null?"":s.condition;}
     private String weatherRussian(String c){if(c.contains("snow"))return "Снег";if(c.contains("rain")||c.contains("pour"))return "Дождь";if(c.equals("sunny"))return "Ясно";if(c.equals("clear-night"))return "Ясная ночь";if(c.equals("partlycloudy"))return "Переменная облачность";if(c.contains("cloud"))return "Облачно";if(c.equals("fog"))return "Туман";if(c.contains("lightning"))return "Гроза";return "Погода";}
-    private void refreshClock(){if(clock==null)return;Date d=new Date();clock.setText(new SimpleDateFormat("HH:mm",ru).format(d));date.setText(new SimpleDateFormat("EEEE, d MMMM",ru).format(d));
+    private void updateText(TextView view,String value){if(!value.contentEquals(view.getText()))view.setText(value);}
+    private void refreshClock(){if(clock==null)return;
+        long now=System.currentTimeMillis(),minute=now/60000;
+        if(minute!=formattedMinute){
+            Date current=new Date(now);TimeZone zone=TimeZone.getDefault();
+            timeFormat.setTimeZone(zone);dayFormat.setTimeZone(zone);
+            clockLabel=timeFormat.format(current);dateLabel=dayFormat.format(current);formattedMinute=minute;
+        }
+        updateText(clock,clockLabel);updateText(date,dateLabel);
         WeatherSource.Sample sample=effectiveWeather();String c=sample==null?"":sample.condition;
-        weather.setText(sample==null?" —°":String.format(ru," %.0f°",sample.celsius).replace('-', '−'));
-        weatherDesc.setText(weatherRussian(c));
+        updateText(weather,sample==null?" —°":String.format(ru," %.0f°",sample.celsius).replace('-', '−'));
+        updateText(weatherDesc,weatherRussian(c));
         if(weatherCredit!=null)weatherCredit.setVisibility(!ambient&&sample!=null&&sample==webWeather?View.VISIBLE:View.GONE);
         View old=((View)weather.getParent()).findViewWithTag("weather_icon");
         String ico=c.contains("snow")?"snow":c.contains("rain")||c.contains("pour")?"rain":c.equals("sunny")?"sun":c.equals("clear-night")?"moon":"cloud";
@@ -878,7 +962,7 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
         wallStatus=result.status;if(wallInfo!=null)wallInfo.setText(wallStatus+"  ›");
     }
     private int idleHide(){return prefs.getInt("hide",2);}
-    private void resetIdle(){if(!screen.equals("home"))return;ambient=false;dimmed=false;standbyRequested=false;lastPosition=-1;if(dock!=null)dock.setVisibility(View.VISIBLE);if(quick!=null)quick.setVisibility(View.VISIBLE);refreshReleaseUi();if(header!=null){header.setTranslationY(0);header.setTranslationX(0);}if(networkButtons!=null)networkButtons.setVisibility(View.VISIBLE);refreshLive();shade.setBackground(homeShade());if(television)getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);}
+    private void resetIdle(){if(!screen.equals("home"))return;ambient=false;dimmed=false;standbyRequested=false;lastPosition=-1;if(dock!=null)dock.setVisibility(View.VISIBLE);if(quick!=null)quick.setVisibility(View.VISIBLE);refreshReleaseUi();if(header!=null){header.animate().cancel();header.setTranslationY(0);header.setTranslationX(0);}if(networkButtons!=null)networkButtons.setVisibility(View.VISIBLE);refreshLive();shade.setBackground(homeShade());if(television)getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);}
     private void applyIdle(){if(!screen.equals("home")||dockMenu!=null||movingFavorite>=0||!HomeViewport.allowsPanelCare(television))return;long minutes=(SystemClock.elapsedRealtime()-userAt)/60000;if(minutes>=idleHide()&&!ambient){ambient=true;if(dock!=null)dock.setVisibility(View.INVISIBLE);if(quick!=null)quick.setVisibility(View.INVISIBLE);if(networkButtons!=null)networkButtons.setVisibility(View.INVISIBLE);refreshLive();root.clearFocus();}
         if(ambient){refreshReleaseUi();int pos=(int)(minutes/2)%3;if(pos!=lastPosition){lastPosition=pos;if(header!=null)header.animate().translationY(pos==0?0:pos==1?u(125):u(235)).setDuration(500).start();}if(minutes>=Math.max(idleHide(),prefs.getInt("dim",5))&&!dimmed){dimmed=true;shade.setBackgroundColor(0x77000000);}
             if(minutes>=Math.max(idleHide(),prefs.getInt("sleep",15))&&!standbyRequested){standbyRequested=true;getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);String tv=prefs.getString("tv_entity","");if(haEnabled()&&ha.isOnline()&&prefs.getBoolean("auto_standby",false)&&tv.startsWith("media_player."))ha.service("media_player","turn_off",tv,null);}}
@@ -894,7 +978,7 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
         dialog.show();
     }
     private String haOrigin(){return prefs.getString("ha_url","");}
-    private long installedVersion(){try{return ApkValidation.versionCode(getPackageManager().getPackageInfo(getPackageName(),0));}catch(Exception e){return Long.MAX_VALUE;}}
+    private long installedVersion(){if(cachedVersion!=Long.MIN_VALUE)return cachedVersion;try{return cachedVersion=ApkValidation.versionCode(getPackageManager().getPackageInfo(getPackageName(),0));}catch(Exception e){return Long.MAX_VALUE;}}
     private void configureOnline(Pairing.Credential credential){
         String stored=Secrets.read(prefs,REFRESH), manual=stored.isEmpty()?Secrets.read(prefs):"";
         online.configure(haOrigin(),stored,manual,credential);ha.configure(haOrigin(),online.access());online.refreshIfDue();

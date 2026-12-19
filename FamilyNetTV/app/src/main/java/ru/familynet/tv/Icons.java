@@ -17,15 +17,18 @@ final class Icons extends View {
         }
         Bitmap b=DOCK.get(id);if(b==null){b=BitmapFactory.decodeResource(getResources(),id);if(b!=null)DOCK.put(id,b);}return b;
     }
-    private String kind; private final Paint p=new Paint(3);
+    private String kind;private Bitmap original;private final Paint p=new Paint(3);
+    private final Path path=new Path();
+    private final RectF bitmapBounds=new RectF(3,3,45,45), originalBounds=new RectF(0,0,48,48);
+    void setOriginal(Bitmap value){if(original!=value){original=value;invalidate();}}
     Icons(Context c,String kind){super(c);this.kind=kind;setLayerType(View.LAYER_TYPE_NONE,null);}
     void setKind(String next){if(!kind.equals(next)){kind=next;invalidate();}}
     @Override protected void onDraw(Canvas c){
         super.onDraw(c);float size=Math.min(getWidth(),getHeight());c.save();c.translate((getWidth()-size)/2,(getHeight()-size)/2);c.scale(size/48,size/48);p.setColor(0xfff0f3f7);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(3.0f);p.setStrokeCap(Paint.Cap.ROUND);p.setStrokeJoin(Paint.Join.ROUND);
-        Bitmap custom=dockIcon();
+        Bitmap custom=original!=null?original:dockIcon();
         if(custom!=null){p.setStyle(Paint.Style.FILL);p.setColor(0xfff0f3f7);p.setFilterBitmap(true);
-            c.drawBitmap(custom,null,new RectF(3,3,45,45),p);c.restore();return;}
-        Path a=new Path();
+            c.drawBitmap(custom,null,original!=null?originalBounds:bitmapBounds,p);c.restore();return;}
+        Path a=path;a.rewind();
         if(kind.startsWith("wifi")){
             int levels=kind.length()>4&&Character.isDigit(kind.charAt(4))?Character.digit(kind.charAt(4),10):0;
             for(int i=1;i<=3;i++){
