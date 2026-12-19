@@ -1,0 +1,62 @@
+name: Publish verified Nekovia TV 0.4.4-beta.5
+on:
+  push:
+    branches: ['delivery/v0.4.4-beta.5']
+permissions:
+  contents: write
+concurrency: fntv-public-release-0-4-4-beta-5
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    if: github.ref == 'refs/heads/delivery/v0.4.4-beta.5'
+    steps:
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools"
+      - name: Install Android verification tools
+        run: sdkmanager "build-tools;35.0.0"
+      - name: Verify the signed package and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: b1339df109fc133e4873df3ac29631fa525235d1
+          EXPECTED_DIGEST: 9c7802b711336fcd78188e621f8437f61189dbbad2c632ea6b91688e18344ac7
+          BLOB_PARTS: 83d240929aaca7536d104309b67464ab01a51d61 3294be21b96036fe8ed163a5e0ff6f4f539e5df5 9ff50ecf8f915573e49ff37ddf8fddeb6c1b8d61 0724f7371520fb4ef109bd7db8eca4ccea684f42 4216dff7243dd20846ab78fbda41d7292849aab3 65c244205aab3db6022954203cfa9940abac1718 b1947555d3e7f28b59a47977d91015f7f248ef65 b9de9276fedc47ca93b8f37fe4833a3d02a07375 02564c56a98e13925adcdf7a81cb0671d902b00a aa52da04824f57a92b1012b78f1ab961a9594d62 8fa6150c5850c00a9be37b5425eb1a3a38baa67d e7cd8d711b39ea2dcb91399e2692bf83e05b9f97 d75a8e10d1d6ba04e8df1e0e72e3bd799b8a28a6 27935b3c1f060fcdf64523f6bd46f3ffa1ad5333 ba163d005067779fb635535c19bd4656f65cc70c 131a2473a9963430c2d838ae9eabfa35444e0e2d ca9794c5c7787bcef787db14ba8967a6a7799797 7dbe4bc97f690d800aa1c7f0e96a69105c161e42 6e10a0440995a90db207fc5d301d0dfb8e99ac2e 2f75719ec6b53b958a9c818fe75b9a9980d4d93b
+          EXPECTED_CERT: 41ebf3742d244e448e8243e923665f8682f223636740c25484accfebe860d640
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$SOURCE_SHA" --jq .sha)" = "$SOURCE_SHA"
+          if gh release view v0.4.4-beta.5 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "v0.4.4-beta.5 already published"; exit 0
+          fi
+          apk="$RUNNER_TEMP/FamilyNet-TV.apk"
+          archive="$RUNNER_TEMP/verified.zip"
+          : > "$archive"
+          for part in $BLOB_PARTS; do
+            gh api "repos/$GITHUB_REPOSITORY/git/blobs/$part" --jq .content | base64 --decode >> "$archive"
+          done
+          test "$(unzip -Z1 "$archive")" = "FamilyNet-TV.apk"
+          unzip -p "$archive" FamilyNet-TV.apk > "$apk"
+          printf '%s  %s\n' "$EXPECTED_DIGEST" "$apk" | sha256sum -c -
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" > "$RUNNER_TEMP/signers.txt"
+          grep -Fx "Signer #1 certificate SHA-256 digest: $EXPECTED_CERT" "$RUNNER_TEMP/signers.txt"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/apk-meta.txt"
+          grep -F "package: name='ru.familynet.tv' versionCode='200009' versionName='0.4.4-beta.5'" "$RUNNER_TEMP/apk-meta.txt"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/apk-meta.txt"
+          grep -Fx "application-label:'Nekovia TV'" "$RUNNER_TEMP/apk-meta.txt"
+          apkFiles="$RUNNER_TEMP/apk-entries.txt"
+          unzip -Z1 "$apk" > "$apkFiles"
+          for season in winter spring summer autumn; do
+            for phase in day night; do grep -Fx "assets/seasonal/$season-$phase.webp" "$apkFiles"; done
+          done
+          cat > "$RUNNER_TEMP/notes.txt" <<'NOTES'
+          Nekovia TV, ранее FamilyNet TV. Теперь один бета-канал без отдельной локальной сборки.
+          - Новый логотип и название Nekovia TV.
+          - Восемь встроенных кадров Фудзи: день и ночь для каждого сезона, без скачивания.
+          - Шесть разработанных иконок избранного: Anixart, ByeByeDPI, TiviMate, Seena, Lift и Anime.
+          - Обновляется поверх предыдущих публичных и локальных сборок без переустановки.
+          - Лицензия MIT относится к коду. Названия и знаки сторонних приложений принадлежат их владельцам.
+          
+          FamilyNet-TV-Version-Code: 200009
+          NOTES
+          gh release create v0.4.4-beta.5 "$apk" --repo "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" --prerelease --latest=false --title "Nekovia TV 0.4.4-beta.5" --notes-file "$RUNNER_TEMP/notes.txt"
