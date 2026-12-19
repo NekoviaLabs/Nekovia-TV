@@ -163,7 +163,7 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
     private void renderHome(){
         header=row();header.setGravity(Gravity.TOP);header.setBaselineAligned(false);LinearLayout clockCol=column();
         clock=label("",70,false);clock.setTypeface(Typeface.create("sans-serif-light",0));date=label("",22,false);
-        LinearLayout brand=row();ImageView logo=new ImageView(this);logo.setImageResource(R.drawable.familynet_tv_clear);brand.addView(logo,new LinearLayout.LayoutParams(u(42),u(42)));brand.addView(label("  FamilyNet TV",21,true));clockCol.addView(brand);spacer(clockCol,22);clockCol.addView(clock);clockCol.addView(date);
+        LinearLayout brand=row();ImageView logo=new ImageView(this);logo.setImageResource(R.drawable.familynet_tv_clear);brand.addView(logo,new LinearLayout.LayoutParams(u(42),u(42)));brand.addView(label("  Nekovia TV",21,true));clockCol.addView(brand);spacer(clockCol,22);clockCol.addView(clock);clockCol.addView(date);
         header.addView(clockCol,new LinearLayout.LayoutParams(0,-2,1));
         LinearLayout wc=column();wc.setGravity(Gravity.END);
         LinearLayout controls=row();networkButtons=controls;
@@ -296,7 +296,7 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
     private boolean valid(String val){return val!=null&&!val.equals("unknown")&&!val.equals("unavailable")&&!val.isEmpty();}
     private boolean supported(String id){return id.startsWith("light.")||id.startsWith("switch.")||id.startsWith("climate.")||id.startsWith("cover.")||id.startsWith("fan.")||id.startsWith("humidifier.");}
     private ArrayList<String> allRoomDevices(){LinkedHashSet<String> all=new LinkedHashSet<>();for(int i=0;i<6;i++)all.addAll(roomEntities(i));return new ArrayList<>(all);}
-    private void renderRoom(int idx){heading(ROOMS[idx]);List<String> ids=roomEntities(idx);if(ids.isEmpty()){body.addView(label("Устройства ещё не привязаны. Задайте их в HAOS или в настройках FamilyNet TV.",22,false));spacer(body,12);}else listDevices(ids);LinearLayout c=chip("settings","Привязать устройства",()->editRoom(idx));body.addView(c,new LinearLayout.LayoutParams(-1,u(58)));}
+    private void renderRoom(int idx){heading(ROOMS[idx]);List<String> ids=roomEntities(idx);if(ids.isEmpty()){body.addView(label("Устройства ещё не привязаны. Задайте их в HAOS или в настройках Nekovia TV.",22,false));spacer(body,12);}else listDevices(ids);LinearLayout c=chip("settings","Привязать устройства",()->editRoom(idx));body.addView(c,new LinearLayout.LayoutParams(-1,u(58)));}
     private void renderQuick(String which){heading(which.equals("lights")?"Освещение":"Климат");ArrayList<String> ids=new ArrayList<>();for(String id:allRoomDevices())if(which.equals("lights")?(id.startsWith("light.")||id.startsWith("switch.")):(id.startsWith("climate.")||id.startsWith("fan.")||id.startsWith("humidifier.")))ids.add(id);if(ids.isEmpty())body.addView(label("Нет привязанных устройств. Настройте комнаты.",22,false));else listDevices(ids);}
     private void listDevices(List<String> ids){ScrollView scroll=new ScrollView(this);scroll.setFillViewport(false);LinearLayout list=column();scroll.addView(list);for(String id:ids){String icon=id.startsWith("climate.")||id.startsWith("fan.")||id.startsWith("humidifier.")?"temp":id.startsWith("cover.")?"door":"light";
             LinearLayout rr=row();rr.setPadding(u(18),u(12),u(18),u(12));Icons im=new Icons(this,icon);rr.addView(im,new LinearLayout.LayoutParams(u(42),u(42)));TextView name=label("  "+ha.name(id),23,true);rr.addView(name,new LinearLayout.LayoutParams(0,-2,1));TextView value=label(deviceStatus(id),20,false);rr.addView(value);live.add(()->{name.setText("  "+ha.name(id));value.setText(deviceStatus(id));});focus(rr,18,()->control(id));rr.setOnLongClickListener(v->{controlAdvanced(id);return true;});LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,u(76));lp.bottomMargin=u(10);list.addView(rr,lp);}
@@ -507,7 +507,7 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
         shell.setPadding(u(14),u(14),u(14),u(14));
         shell.setBackground(settingsSurface(0xc9212a44,0x88dfebff,28));
         LinearLayout rail=column();rail.setPadding(u(12),u(10),u(12),u(8));
-        rail.addView(label("FamilyNet TV",27,true));rail.addView(label("Настройки",18,false));spacer(rail,18);
+        rail.addView(label("Nekovia TV",27,true));rail.addView(label("Настройки",18,false));spacer(rail,18);
         for(int n=0;n<SETTINGS_NAMES.length;n++){
             final int section=n;boolean active=n==settingsSection;
             LinearLayout entry=row();entry.setPadding(u(10),0,u(8),0);
@@ -604,7 +604,7 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
                 dlg.dismiss();render();online.check(installedVersion(),true,this::toast);
             }).setNegativeButton("Отмена",null).show();
         });
-        option(l,"О FamilyNet TV","Логотип и версия",this::about);
+        option(l,"О Nekovia TV","Логотип и версия",this::about);
             break;
         }
         if(l.getChildCount()>0)firstSetting=l.getChildAt(0);
@@ -886,10 +886,10 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
     private void about(){
         ImageView brand=new ImageView(this);brand.setAdjustViewBounds(true);
         brand.setScaleType(ImageView.ScaleType.FIT_CENTER);brand.setImageResource(R.drawable.familynet_brand);
-        brand.setContentDescription("Утверждённый логотип экосистемы FamilyNet");
+        brand.setContentDescription("Логотипы экосистемы Nekovia");
         String version="";
         try{version=getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception ignored){}
-        android.app.Dialog dialog=launcherDialog().setTitle("FamilyNet TV "+version)
+        android.app.Dialog dialog=launcherDialog().setTitle("Nekovia TV "+version)
             .setView(brand).setPositiveButton("Закрыть",null).create();
         dialog.show();
     }
@@ -925,7 +925,7 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
         page.addView(code,new LinearLayout.LayoutParams(u(240),u(240)));code.setVisibility(View.GONE);
         pairStatus=label("Связываюсь с Home Assistant…",19,false);pairStatus.setGravity(Gravity.CENTER);
         page.addView(pairStatus,new LinearLayout.LayoutParams(-1,-2));
-        AlertDialog.Builder builder=launcherDialog().setTitle("Подключение FamilyNet TV").setView(page)
+        AlertDialog.Builder builder=launcherDialog().setTitle("Подключение Nekovia TV").setView(page)
             .setNegativeButton("Отмена",null);
         if(!television)builder.setNeutralButton("Открыть вход",null);
         AlertDialog dialog=builder.create();
@@ -935,7 +935,7 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
         if(browser!=null){browser.setEnabled(false);browser.setOnClickListener(v->{
             Pairing.Session session=pairSession;if(session==null||pairDialog!=dialog)return;
             if(SystemClock.elapsedRealtime()>=session.deadline){pairStatus.setText("Код истёк. Создайте новый.");return;}
-            pairStatus.setText("Завершите вход в браузере, затем вернитесь в FamilyNet TV.");
+            pairStatus.setText("Завершите вход в браузере, затем вернитесь в Nekovia TV.");
             try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(session.phoneUrl())));}
             catch(RuntimeException e){pairStatus.setText("Нет браузера. Отсканируйте код другим устройством.");}
         });}
@@ -1002,7 +1002,7 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
     private void downloadUpdate(){
         if(downloading||release==null)return;
         if(!getPackageManager().canRequestPackageInstalls()){
-            launcherDialog().setTitle("Разрешение обновления").setMessage("Разрешите FamilyNet TV устанавливать приложения, затем нажмите «Обновить» ещё раз.")
+            launcherDialog().setTitle("Разрешение обновления").setMessage("Разрешите Nekovia TV устанавливать приложения, затем нажмите «Обновить» ещё раз.")
                 .setNegativeButton("Отмена",null).setPositiveButton("Открыть настройки",(d,w)->{
                     try{startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+getPackageName())));}
                     catch(Exception e){toast("Откройте настройки безопасности Google TV");}
