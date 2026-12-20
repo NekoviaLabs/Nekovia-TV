@@ -41,6 +41,12 @@ final class YandexQrLogin {
         }catch(UnsupportedEncodingException impossible){throw new AssertionError();}
     }
 
+    static boolean acceptsCode(String code){
+        // Authorization codes are opaque. Preserve case and accept both the old
+        // numeric form and the letter/digit form returned by Yandex.
+        return code!=null&&code.length()<=256&&code.matches("[A-Za-z0-9._~+/-]{7,256}={0,2}");
+    }
+
     static final class Credential {
         final String accessToken;
         final long expiresInSeconds;
@@ -76,7 +82,7 @@ final class YandexQrLogin {
             synchronized(this){
                 requireAvailable();
                 if(running)throw new Failure("Подождите, код уже проверяется.");
-                if(!code.matches("[0-9]{7}"))throw new Failure("Введите 7 цифр, показанных Яндексом.");
+                if(!acceptsCode(code))throw new Failure("Введите код подтверждения целиком, без ссылки и пробелов.");
                 running=true;
                 body=form("grant_type","authorization_code","client_id",CLIENT_ID,"code",code,"code_verifier",verifier);
             }

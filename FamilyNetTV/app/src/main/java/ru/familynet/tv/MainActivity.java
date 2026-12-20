@@ -1072,14 +1072,13 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
         final int generation=yandexGeneration;
         LinearLayout page=column();
         page.setPadding(u(24),u(8),u(24),u(16));
-        TextView status=label("Введите 7 цифр со страницы Яндекса. Не вводите пароль или код из СМС.",19,false);
+        TextView status=label("Введите код подтверждения со страницы Яндекса целиком. Буквы и цифры можно вводить. Не вводите пароль или код из СМС.",19,false);
         page.addView(status);
         EditText code=new EditText(this);
         code.setSingleLine(true);
         code.setHint("Код подтверждения");
-        code.setInputType(InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        code.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         code.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
-        code.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(7)});
         code.setSaveEnabled(false);
         page.addView(code,new LinearLayout.LayoutParams(-1,-2));
         AlertDialog dialog=launcherDialog().setTitle("Код со страницы Яндекса").setView(page)
@@ -1089,8 +1088,8 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
         Button connect=dialog.getButton(AlertDialog.BUTTON_POSITIVE);
         connect.setOnClickListener(v->{
             if(!yandexEnabled()||generation!=yandexGeneration){dialog.dismiss();return;}
-            final String entered=code.getText().toString();
-            if(!entered.matches("[0-9]{7}")){code.setError("Нужно ровно 7 цифр");code.requestFocus();return;}
+            final String entered=code.getText().toString().trim();
+            if(!YandexQrLogin.acceptsCode(entered)){code.setError("Введите код без ссылки и пробелов");code.requestFocus();return;}
             connect.setEnabled(false);code.setEnabled(false);code.setText("");
             status.setText("Проверяю код и доступ к устройствам…");
             yandexIo.execute(()->{

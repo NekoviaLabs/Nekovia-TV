@@ -31,10 +31,23 @@ public final class YandexQrLoginTest {
         check(s.authorizationUrl.contains("scope=iot%3Aview+iot%3Acontrol"));
         check(!s.authorizationUrl.contains(verifier));
         check(!YandexQrLogin.begin().authorizationUrl.equals(YandexQrLogin.begin().authorizationUrl));
-        fails(()->s.exchange("code=0123456"),"7 цифр");
+        fails(()->s.exchange("code=0123456"),"код подтверждения");
         YandexQrLogin.Credential cred=s.exchange(" 0123456 ");
         check(cred.accessToken.equals(TEST_TOKEN)&&cred.expiresInSeconds==1800);
         fails(()->s.exchange("0123456"),"новый QR");
+        String shown="aBcD0123eFgH4567";
+        YandexQrLogin.Session mixed=new YandexQrLogin.Session(verifier,time::get,body->{
+            check(body.contains("&code="+shown+"&"));
+            return YandexQrLogin.parse(200,VALID);
+        });
+        check(YandexQrLogin.acceptsCode(shown));
+        check(YandexQrLogin.acceptsCode("Ab09_cD-efG.hIJK"));
+        check(!YandexQrLogin.acceptsCode("https://oauth.yandex.ru/verification_code?code="+shown));
+        check(!YandexQrLogin.acceptsCode("ab cd12345678901"));
+        check(!YandexQrLogin.acceptsCode("123"));
+        StringBuilder tooLong=new StringBuilder();for(int i=0;i<257;i++)tooLong.append('a');
+        check(!YandexQrLogin.acceptsCode(tooLong.toString()));
+        check(mixed.exchange(" "+shown+" ").accessToken.equals(TEST_TOKEN));
         YandexQrLogin.Session stale=new YandexQrLogin.Session(verifier,time::get,body->{throw new AssertionError();});
         time.set(TimeUnit.MINUTES.toNanos(10));
         fails(()->stale.exchange("0123456"),"новый QR");
