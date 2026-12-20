@@ -23,7 +23,7 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
     private static final int DOCK_HOME=DockOrder.MAX,DOCK_APPS=DockOrder.MAX+1;
     private static final String[] SETTINGS_NAMES={"Приложения","Главный экран","Часы и погода","Обои","Умный дом","Обновления"};
     private static final String[] SETTINGS_ICONS={"apps","home","temp","photo","light","info"};
-    private static final String[] SETTINGS_HINTS={"Избранное и запуск приложений","Размер карточек и защита экрана","Источники погоды и населённый пункт","Фон главного экрана и наборы обоев","Подключение и устройства Home Assistant","Канал, проверка версии и информация"};
+    private static final String[] SETTINGS_HINTS={"Избранное и запуск приложений","Размер карточек и защита экрана","Источники погоды и населённый пункт","Фон главного экрана и наборы обоев","Подключение и устройства умного дома","Канал, проверка версии и информация"};
     private int settingsSection,settingsNavId=View.NO_ID,visibleSettingsSection=-1;
     private View firstSetting;
     private FrameLayout settingsPanel;
@@ -1031,10 +1031,108 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
     private boolean haEnabled(){return homeProvider()==1;}
     private boolean yandexEnabled(){return homeProvider()==2;}
 
+    private void showYandexQrLogin(){
+        if(!yandexEnabled())return;
+        final YandexQrLogin.Session session;
+        final Bitmap bitmap;
+        try{
+            session=YandexQrLogin.begin();
+            com.google.zxing.common.BitMatrix m=new com.google.zxing.qrcode.QRCodeWriter()
+                .encode(session.authorizationUrl,com.google.zxing.BarcodeFormat.QR_CODE,528,528);
+            int w=m.getWidth(),h=m.getHeight();
+            int[] pixels=new int[w*h];
+            for(int y=0;y<h;y++)for(int x=0;x<w;x++)pixels[y*w+x]=m.get(x,y)?Color.BLACK:Color.WHITE;
+            bitmap=Bitmap.createBitmap(pixels,w,h,Bitmap.Config.ARGB_8888);
+        }catch(Exception e){toast("Не удалось создать QR для входа в Яндекс");return;}
+        LinearLayout page=column();
+        page.setGravity(Gravity.CENTER_HORIZONTAL);
+        page.setPadding(u(24),u(8),u(24),u(16));
+        ImageView qr=new ImageView(this);
+        qr.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        qr.setImageBitmap(bitmap);
+        qr.setContentDescription("QR для авторизации на oauth.yandex.ru");
+        page.addView(qr,new LinearLayout.LayoutParams(u(228),u(228)));
+        TextView instructions=label("Отсканируйте QR телефоном. На странице Яндекса подтвердите доступ и введите полученный код на ТВ.",19,false);
+        instructions.setGravity(Gravity.CENTER);
+        page.addView(instructions,new LinearLayout.LayoutParams(-1,-2));
+        boolean[] continued={false};
+        AlertDialog qrDialog=launcherDialog().setTitle("Войти в Яндекс по QR").setView(page)
+            .setNegativeButton("Отмена",null)
+            .setPositiveButton("Ввести код",(d,w)->{
+                continued[0]=true;
+                showYandexQrCodeEntry(session);
+            }).create();
+        qrDialog.setOnDismissListener(d->{if(!continued[0])session.cancel();});
+        qrDialog.show();
+        qrDialog.getButton(AlertDialog.BUTTON_POSITIVE).requestFocus();
+    }
+
+    private void showYandexQrCodeEntry(YandexQrLogin.Session session){
+        if(!yandexEnabled()){session.cancel();return;}
+        final int generation=yandexGeneration;
+        LinearLayout page=column();
+        page.setPadding(u(24),u(8),u(24),u(16));
+        TextView status=label("Введите 7 цифр со страницы Яндекса. Не вводите пароль или код из СМС.",19,false);
+        page.addView(status);
+        EditText code=new EditText(this);
+        code.setSingleLine(true);
+        code.setHint("Код подтверждения");
+        code.setInputType(InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        code.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        code.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(7)});
+        code.setSaveEnabled(false);
+        page.addView(code,new LinearLayout.LayoutParams(-1,-2));
+        AlertDialog dialog=launcherDialog().setTitle("Код со страницы Яндекса").setView(page)
+            .setNegativeButton("Отмена",null).setPositiveButton("Подключить",null).create();
+        dialog.setOnDismissListener(d->{code.setText("");session.cancel();});
+        dialog.show();
+        Button connect=dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        connect.setOnClickListener(v->{
+            if(!yandexEnabled()||generation!=yandexGeneration){dialog.dismiss();return;}
+            final String entered=code.getText().toString();
+            if(!entered.matches("[0-9]{7}")){code.setError("Нужно ровно 7 цифр");code.requestFocus();return;}
+            connect.setEnabled(false);code.setEnabled(false);code.setText("");
+            status.setText("Проверяю код и доступ к устройствам…");
+            yandexIo.execute(()->{
+                YandexQrLogin.Credential credential=null;
+                java.util.List<YandexHome.Entry> entries=null;
+                String error=null;
+                try{
+                    credential=session.exchange(entered);
+                    entries=YandexHome.load(credential.accessToken);
+                }catch(YandexQrLogin.Failure e){error=e.userMessage;}
+                catch(SecurityException e){error="Яндекс не дал доступ к устройствам. Проверьте права приложения.";}
+                catch(Exception e){error="Не удалось проверить доступ к устройствам. Попробуйте снова.";}
+                final YandexQrLogin.Credential result=credential;
+                final java.util.List<YandexHome.Entry> devices=entries;
+                final String message=error;
+                ui.post(()->{
+                    if(!dialog.isShowing()||isDestroyed()||generation!=yandexGeneration||!yandexEnabled())return;
+                    if(message!=null){
+                        status.setText(message+" Откройте QR заново.");
+                        connect.setText("Новый QR");
+                        connect.setOnClickListener(b->{dialog.dismiss();showYandexQrLogin();});
+                        connect.setEnabled(true);
+                        connect.requestFocus();
+                        return;
+                    }
+                    if(result==null||devices==null||!Secrets.write(prefs,YandexHome.TOKEN,result.accessToken)){
+                        status.setText("Не удалось защитить токен. Закройте окно и откройте QR заново.");
+                        return;
+                    }
+                    prefs.edit().remove("yandex_visible").apply();
+                    yandexGeneration++;yandexBusy=false;yandexEntries=devices;yandexStatus="Найдено: "+devices.size();
+                    dialog.dismiss();render();toast("Яндекс подключён. Выберите устройства для «Моего дома».");
+                });
+            });
+        });
+        code.requestFocus();
+    }
+
     private void addYandexSettings(LinearLayout l){
-        addAlicePlaybackDiagnostics(l);
         boolean configured=prefs.contains(YandexHome.TOKEN);
-        option(l,"Подключить аккаунт Яндекса",configured?"Токен сохранён":"Бета · токен OAuth",()->
+        option(l,"Войти в Яндекс по QR",configured?"Подключить другой аккаунт":"Без ручного токена",this::showYandexQrLogin);
+        option(l,"Ввести токен вручную","Запасной способ",()->
             edit("Подключить аккаунт Яндекса","Отладочный токен iot:view и iot:control","",true,v->{
                 if(!YandexHome.plausibleToken(v)){toast("Введите действительный токен OAuth");return;}
                 if(!Secrets.write(prefs,YandexHome.TOKEN,v)){toast("Не удалось защитить токен");return;}
@@ -1046,6 +1144,7 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
             try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(YandexHome.DOC)));}
             catch(ActivityNotFoundException e){launcherDialog().setTitle("Инструкция Яндекса").setMessage(YandexHome.DOC).setPositiveButton("Закрыть",null).show();}
         });
+        addAlicePlaybackDiagnostics(l);
         if(!configured)return;
         option(l,"Пауза и продолжение через Яндекс","Проверить на телевизоре",this::chooseYandexTvPlayback);
         option(l,"Обновить список из Яндекса",yandexStatus,this::refreshYandex);
