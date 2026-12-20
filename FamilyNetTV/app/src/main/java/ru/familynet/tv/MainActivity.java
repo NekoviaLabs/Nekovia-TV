@@ -45,13 +45,11 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
     private static final String[] ROOM_ICONS={"sofa","kitchen","bed","star","door","bath"};
     private static final String[][] ROOM_WORDS={{"гостиная","гостин","living"},{"кухня","кухн","kitchen"},{"спальня","спальн","bedroom"},{"детская","детск","kids","child"},{"коридор","прихож","hall","corridor"},{"ванная","ванн","туалет","bath","санузел"}};
     private final Handler ui=new Handler(Looper.getMainLooper());
-    private PlaybackDiagnostics playbackDiagnostics;
     private final ExecutorService yandexIo=Executors.newSingleThreadExecutor();
     private List<YandexHome.Entry> yandexEntries=Collections.emptyList();
     private boolean yandexBusy;
     private volatile int yandexGeneration;
     private String yandexStatus="Не подключено";
-    private AlertDialog playbackDiagnosticDialog;
     private final ExecutorService pictures=Executors.newSingleThreadExecutor(), forecastIo=Executors.newSingleThreadExecutor();
     private final ExecutorService appIcons=Executors.newSingleThreadExecutor();
     private final android.util.LruCache<String,Bitmap> iconCache=new android.util.LruCache<String,Bitmap>(1536*1024){
@@ -90,7 +88,6 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
     private final Runnable tick=new Runnable(){@Override public void run(){if(foreground){refreshClock();refreshNetwork();checkForecast();applyIdle();checkWallpaper();flushSettings();if(haEnabled())online.refreshIfDue();online.check(installedVersion(),false,MainActivity.this::toast);ui.postDelayed(this,3000);}}};
     @Override public void onCreate(Bundle b){
         super.onCreate(b);
-        playbackDiagnostics=new PlaybackDiagnostics((android.media.AudioManager)getSystemService(AUDIO_SERVICE),ui,this::refreshPlaybackDiagnostic);
         UiModeManager mode=(UiModeManager)getSystemService(UI_MODE_SERVICE);
         television=(mode!=null&&mode.getCurrentModeType()==android.content.res.Configuration.UI_MODE_TYPE_TELEVISION)
             ||getPackageManager().hasSystemFeature(PackageManager.FEATURE_LEANBACK);
@@ -127,8 +124,7 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
         try{registerReceiver(packageChanges,filter);watchingPackages=true;}catch(RuntimeException ignored){}
     }
     @Override protected void onDestroy(){
-        if(playbackDiagnosticDialog!=null)playbackDiagnosticDialog.dismiss();
-        playbackDiagnostics.stop();
+        if(MediaKeyProbe.isPending())MediaKeyProbe.cancel();
         if(watchingPackages)unregisterReceiver(packageChanges);
         synchronized(iconCache){iconGeneration++;iconCache.evictAll();}
         closePairing();pictures.shutdownNow();forecastIo.shutdownNow();appIcons.shutdownNow();
@@ -759,90 +755,21 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
                 dlg.dismiss();render();online.check(installedVersion(),true,this::toast);
             }).setNegativeButton("Отмена",null).show();
         });
-        option(l,"Диагностика воспроизведения","Локальный тест · 60 сек.",this::showPlaybackDiagnostic);
+        option(l,"Тест медиакнопок Android","Пауза и продолжение",this::showMediaKeyProbe);
         option(l,"О Nekovia TV","Логотип и версия",this::about);
             break;
         }
         bindSettingsDpad(l);
         panel.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
     }
-    private void addAlicePlaybackDiagnostics(LinearLayout list){
-        option(list,"Проверить паузу и продолжение","Читать медиасессию Android",this::chooseAlicePlaybackTarget);
-        option(list,"Результат проверки плеера","Показать",()->launcherDialog()
-            .setTitle("Пауза и продолжение")
-            .setMessage(TvPlaybackProbe.lastResult()==null?"Проверка ещё не запускалась.":TvPlaybackProbe.lastResult())
-            .setPositiveButton("Закрыть",null).show());
-        option(list,"Автопауза по речи Алисы","Не включена в этой бете",()->launcherDialog()
-            .setTitle("Автопауза по речи Алисы")
-            .setMessage("Для автопаузы нужно подтвердить, что Станция надёжно передаёт начало и конец речи по домашней сети. Nekovia не использует микрофон и не записывает звук.")
-            .setPositiveButton("Закрыть",null).show());
-    }
-    private void chooseAlicePlaybackTarget(){
-        if(!TvPlaybackProbe.hasAccess(this)){
-            launcherDialog().setTitle("Доступ к уведомлениям Android")
-                .setMessage("Для ручного теста Android требует разрешить доступ к уведомлениям. Nekovia не читает уведомления и использует разрешение только для проверки команд в выбранном плеере. Доступ можно отозвать в системных настройках.")
-                .setNegativeButton("Отмена",null)
-                .setPositiveButton("Открыть настройки",(d,w)->{
-                    if(!TvPlaybackProbe.openPermissionSettings(this))toast("На этом ТВ настройка доступа недоступна");
-                }).show();
-            return;
-        }
-        List<App> apps=installed();
-        if(apps.isEmpty()){toast("Нет приложений");return;}
-        String[] names=new String[apps.size()];
-        for(int i=0;i<apps.size();i++)names[i]=apps.get(i).name;
-        launcherDialog().setTitle("Плеер для проверки").setItems(names,(d,w)->{
-            App app=apps.get(w);
-            launcherDialog().setTitle("Проверить «"+app.name+"»?")
-                .setMessage("После запуска теста откройте приложение и начните воспроизведение. Через 20 секунд Nekovia попробует поставить на паузу и продолжить. Если плеер не отдаёт состояние, команда продолжения не отправляется.")
-                .setNegativeButton("Отмена",null).setPositiveButton("Начать",(confirm,which)->{
-                    toast(TvPlaybackProbe.start(this,app.pkg,app.name));
-                }).show();
-        }).setNegativeButton("Отмена",null).show();
-    }
-    private static String playbackSignal(PlaybackDiagnosticHistory.Signal signal){
-        switch(signal){
-            case ACTIVE:return "медиадорожка активна";
-            case INACTIVE:return "активной медиадорожки нет";
-            default:return "не удалось определить";
-        }
-    }
-
-    private String playbackDiagnosticMessage(){
-        List<PlaybackDiagnosticHistory.Sample> samples=playbackDiagnostics.snapshot();
-        StringBuilder text=new StringBuilder("Сейчас: ").append(playbackSignal(playbackDiagnostics.current())).append(".\n");
-        text.append(playbackDiagnostics.running()?"Тест идёт (до 60 сек.).":
-            samples.isEmpty()?"Запустите тест и откройте нужное приложение.":"Результат последнего теста:");
-        for(PlaybackDiagnosticHistory.Sample sample:samples)
-            text.append("\n+").append(String.format(ru,"%.1f",sample.elapsedMs/1000f)).append(" с — ").append(playbackSignal(sample.signal));
-        if(samples.isEmpty())text.append("\nВключите видео → пауза → продолжите. Затем вернитесь к этому экрану.");
-        text.append("\nОбщий сигнал Android: не показывает приложение, слышимость или точное состояние видео. Без записи и передачи звука.");
-        return text.toString();
-    }
-
-    private void refreshPlaybackDiagnostic(){
-        AlertDialog dialog=playbackDiagnosticDialog;
-        if(dialog==null||!dialog.isShowing())return;
-        dialog.setMessage(playbackDiagnosticMessage());
-        Button action=dialog.getButton(AlertDialog.BUTTON_POSITIVE);
-        if(action!=null)action.setText(playbackDiagnostics.running()?"Завершить":"Запустить тест");
-    }
-
-    private void showPlaybackDiagnostic(){
-        AlertDialog dialog=launcherDialog().setTitle("Диагностика воспроизведения")
-            .setMessage(playbackDiagnosticMessage())
-            .setNegativeButton("Закрыть",null)
-            .setNeutralButton("Обновить",null)
-            .setPositiveButton(playbackDiagnostics.running()?"Завершить":"Запустить тест",null).show();
-        playbackDiagnosticDialog=dialog;
-        dialog.setOnDismissListener(ignored->{if(playbackDiagnosticDialog==dialog)playbackDiagnosticDialog=null;});
-        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->refreshPlaybackDiagnostic());
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
-            if(playbackDiagnostics.running()){playbackDiagnostics.stop();return;}
-            if(!playbackDiagnostics.start()){toast("Диагностика недоступна на этом устройстве");return;}
-            dialog.dismiss();
-            toast("Тест запущен. Откройте приложение, проверьте паузу и вернитесь сюда.");
-        });
+    private void showMediaKeyProbe(){
+        boolean running=MediaKeyProbe.isPending();
+        AlertDialog.Builder builder=launcherDialog().setTitle("Тест медиакнопок Android")
+            .setMessage(MediaKeyProbe.status()+"\n\nЗапустите видео перед тестом. После нажатия «Начать» вернитесь к плееру. Через 15 секунд Android получит «Паузу», ещё через 3 секунды — «Продолжить».\n\nAndroid сам выбирает плеер. На время теста остановите воспроизведение в других приложениях и трансляции. Результат проверяйте на экране ТВ.")
+            .setNegativeButton("Закрыть",null);
+        if(running)builder.setPositiveButton("Отменить тест",(d,w)->toast(MediaKeyProbe.cancel()));
+        else builder.setPositiveButton("Начать",(d,w)->toast(MediaKeyProbe.start(this,"нужный плеер")));
+        builder.show();
     }
 
     private static boolean eligibleSetting(View v){
@@ -1143,7 +1070,6 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
             try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(YandexHome.DOC)));}
             catch(ActivityNotFoundException e){launcherDialog().setTitle("Инструкция Яндекса").setMessage(YandexHome.DOC).setPositiveButton("Закрыть",null).show();}
         });
-        addAlicePlaybackDiagnostics(l);
         if(!configured)return;
         option(l,"Пауза и продолжение через Яндекс","Проверить на телевизоре",this::chooseYandexTvPlayback);
         option(l,"Обновить список из Яндекса",yandexStatus,this::refreshYandex);
