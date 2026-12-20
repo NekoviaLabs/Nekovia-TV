@@ -46,6 +46,11 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
     private static final String[][] ROOM_WORDS={{"гостиная","гостин","living"},{"кухня","кухн","kitchen"},{"спальня","спальн","bedroom"},{"детская","детск","kids","child"},{"коридор","прихож","hall","corridor"},{"ванная","ванн","туалет","bath","санузел"}};
     private final Handler ui=new Handler(Looper.getMainLooper());
     private PlaybackDiagnostics playbackDiagnostics;
+    private final ExecutorService yandexIo=Executors.newSingleThreadExecutor();
+    private List<YandexHome.Entry> yandexEntries=Collections.emptyList();
+    private boolean yandexBusy;
+    private volatile int yandexGeneration;
+    private String yandexStatus="Не подключено";
     private AlertDialog playbackDiagnosticDialog;
     private final ExecutorService pictures=Executors.newSingleThreadExecutor(), forecastIo=Executors.newSingleThreadExecutor();
     private final ExecutorService appIcons=Executors.newSingleThreadExecutor();
@@ -82,7 +87,7 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
     private float scale=1;
     private final Locale ru=new Locale("ru","RU");
     private final Runnable hideStatus=()->{if(transientStatus!=null)transientStatus.setVisibility(View.GONE);};
-    private final Runnable tick=new Runnable(){@Override public void run(){if(foreground){refreshClock();refreshNetwork();checkForecast();applyIdle();checkWallpaper();flushSettings();online.refreshIfDue();online.check(installedVersion(),false,MainActivity.this::toast);ui.postDelayed(this,3000);}}};
+    private final Runnable tick=new Runnable(){@Override public void run(){if(foreground){refreshClock();refreshNetwork();checkForecast();applyIdle();checkWallpaper();flushSettings();if(haEnabled())online.refreshIfDue();online.check(installedVersion(),false,MainActivity.this::toast);ui.postDelayed(this,3000);}}};
     @Override public void onCreate(Bundle b){
         super.onCreate(b);
         playbackDiagnostics=new PlaybackDiagnostics((android.media.AudioManager)getSystemService(AUDIO_SERVICE),ui,this::refreshPlaybackDiagnostic);
@@ -127,7 +132,7 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
         if(watchingPackages)unregisterReceiver(packageChanges);
         synchronized(iconCache){iconGeneration++;iconCache.evictAll();}
         closePairing();pictures.shutdownNow();forecastIo.shutdownNow();appIcons.shutdownNow();
-        online.close();ha.destroy();super.onDestroy();
+        yandexGeneration++;yandexIo.shutdownNow();online.close();ha.destroy();super.onDestroy();
     }
     @Override public void onWindowFocusChanged(boolean hasFocus){super.onWindowFocusChanged(hasFocus);if(hasFocus)immersive();}
     @Override public boolean dispatchTouchEvent(MotionEvent e){
@@ -163,7 +168,7 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
         }return super.dispatchKeyEvent(e);
     }
     @Override public void onBackPressed(){if(movingFavorite>=0){finishMove(false);return;}if(screen.startsWith("room:")||screen.equals("lights")||screen.equals("climate"))go("house");else if(!screen.equals("home"))go("home");else if(!ambient){userAt=SystemClock.elapsedRealtime()-idleHide()*60000L;applyIdle();}}
-    private void go(String s){if(s.equals("settings")&&!screen.equals("settings")){settingsSection=0;settingsFocus="section:0";settingsY=0;}screen=s;userAt=SystemClock.elapsedRealtime();ambient=false;dimmed=false;standbyRequested=false;render();}
+    private void go(String s){if(s.equals("settings")&&!screen.equals("settings")){settingsSection=0;settingsFocus="section:0";settingsY=0;}screen=s;if(s.equals("house")&&yandexEnabled())refreshYandex();userAt=SystemClock.elapsedRealtime();ambient=false;dimmed=false;standbyRequested=false;render();}
     int u(float n){return Math.max(1,Math.round(n*scale));}
     private TextView label(String t,float size,boolean bold){TextView v=new TextView(this);v.setText(t);v.setTextSize(TypedValue.COMPLEX_UNIT_PX,u(size));v.setTextColor(0xfff2f4f8);v.setGravity(Gravity.CENTER_VERTICAL);v.setFontFeatureSettings("kern");if(bold)v.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));return v;}
     private LinearLayout row(){LinearLayout r=new LinearLayout(this);r.setOrientation(LinearLayout.HORIZONTAL);r.setGravity(Gravity.CENTER_VERTICAL);return r;}
@@ -247,7 +252,7 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
         dock=row();
         int size=Math.max(75,Math.min(120,prefs.getInt("size",100)));int h=u(135*size/100f);int visible=favoriteCount();
         String order=movingOrder!=null?movingOrder:favoriteOrder();
-        boolean showHome=haEnabled();
+        boolean showHome=haEnabled()||yandexEnabled();
         for(int position=0;position<visible+2;position++){
             final int index=position<visible?order.charAt(position)-'0':position==visible?DOCK_HOME:DOCK_APPS;
             boolean favorite=index<DockOrder.MAX;
@@ -338,6 +343,7 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
     }
     private void heading(String title){LinearLayout h=row();LinearLayout back=chip("back","Назад",this::onBackPressed);if(screen.equals("settings"))back.setTag("setting:__back");h.addView(back);TextView t=label("  "+title,36,true);h.addView(t,new LinearLayout.LayoutParams(0,-2,1));connection=label(status,18,false);h.addView(connection);body.addView(h);spacer(body,22);}
     private void renderHouse(){
+        if(yandexEnabled()){renderYandexHouse();return;}
         heading("Мой дом");LinearLayout scenes=row();String[] labels={"Кино","Ночь","Выключить свет"};String[] icons={"movie","moon","light"};
         for(int i=0;i<3;i++){final int n=i;LinearLayout c=chip(icons[i],labels[i],()->{if(n==0)runConfigured("cinema");else if(n==1)runConfigured("night");else confirmLightsOff();});addWeight(scenes,c,u(68),5);}body.addView(scenes);spacer(body,24);
         for(int r=0;r<2;r++){LinearLayout rr=row();for(int j=0;j<3;j++){final int k=r*3+j;LinearLayout t=tile(ROOM_ICONS[k],ROOMS[k],"Нет данных",()->go("room:"+k),true);TextView d=t.findViewWithTag("description");live.add(()->d.setText(roomSummary(k)));addWeight(rr,t,-1,6);}body.addView(rr,new LinearLayout.LayoutParams(-1,0,1));if(r==0)spacer(body,14);}
@@ -726,13 +732,22 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
             }
             break;
         case 4:
-        option(l,"Функции HAOS",haEnabled()?"Включены":"Выключены",()->{
-            boolean enable=!haEnabled();prefs.edit().putBoolean("ha_enabled",enable).apply();
-            haReadyUntil=SystemClock.elapsedRealtime()+8000;
-            if(enable&&foreground)ha.resume();else{ha.pause();settingsSync.clear();status="Функции HAOS выключены";}
-            resetForecast();render();
-        });
+        String[] providers={"Выключено","Home Assistant","Дом с Алисой"};
+        option(l,"Источник умного дома",providers[homeProvider()],()->launcherDialog()
+            .setTitle("Источник умного дома").setSingleChoiceItems(providers,homeProvider(),(d,w)->{
+                d.dismiss();
+                if(w==homeProvider())return;
+                prefs.edit().putInt("home_provider",w).apply();
+                yandexGeneration++;yandexBusy=false;yandexEntries=Collections.emptyList();
+                haReadyUntil=SystemClock.elapsedRealtime()+8000;
+                configureOnline(null);
+                if(haEnabled()&&foreground)ha.resume();
+                else{ha.pause();settingsSync.clear();status="";}
+                resetForecast();render();
+                if(yandexEnabled())refreshYandex();
+            }).setNegativeButton("Отмена",null).show());
         if(haEnabled())addHomeAssistantSettings(l);
+        if(yandexEnabled())addYandexSettings(l);
             break;
         case 5:
         remoteStatus=option(l,"Обновить с GitHub","Проверить",()->{if(release!=null)downloadUpdate();else online.check(installedVersion(),true,this::toast);});
@@ -750,6 +765,40 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
         }
         bindSettingsDpad(l);
         panel.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+    }
+    private void addAlicePlaybackDiagnostics(LinearLayout list){
+        option(list,"Проверить паузу и продолжение","Читать медиасессию Android",this::chooseAlicePlaybackTarget);
+        option(list,"Результат проверки плеера","Показать",()->launcherDialog()
+            .setTitle("Пауза и продолжение")
+            .setMessage(TvPlaybackProbe.lastResult()==null?"Проверка ещё не запускалась.":TvPlaybackProbe.lastResult())
+            .setPositiveButton("Закрыть",null).show());
+        option(list,"Автопауза по речи Алисы","Не включена в этой бете",()->launcherDialog()
+            .setTitle("Автопауза по речи Алисы")
+            .setMessage("Для автопаузы нужно подтвердить, что Станция надёжно передаёт начало и конец речи по домашней сети. Nekovia не использует микрофон и не записывает звук.")
+            .setPositiveButton("Закрыть",null).show());
+    }
+    private void chooseAlicePlaybackTarget(){
+        if(!TvPlaybackProbe.hasAccess(this)){
+            launcherDialog().setTitle("Доступ к уведомлениям Android")
+                .setMessage("Для ручного теста Android требует разрешить доступ к уведомлениям. Nekovia не читает уведомления и использует разрешение только для проверки команд в выбранном плеере. Доступ можно отозвать в системных настройках.")
+                .setNegativeButton("Отмена",null)
+                .setPositiveButton("Открыть настройки",(d,w)->{
+                    if(!TvPlaybackProbe.openPermissionSettings(this))toast("На этом ТВ настройка доступа недоступна");
+                }).show();
+            return;
+        }
+        List<App> apps=installed();
+        if(apps.isEmpty()){toast("Нет приложений");return;}
+        String[] names=new String[apps.size()];
+        for(int i=0;i<apps.size();i++)names[i]=apps.get(i).name;
+        launcherDialog().setTitle("Плеер для проверки").setItems(names,(d,w)->{
+            App app=apps.get(w);
+            launcherDialog().setTitle("Проверить «"+app.name+"»?")
+                .setMessage("После запуска теста откройте приложение и начните воспроизведение. Через 20 секунд Nekovia попробует поставить на паузу и продолжить. Если плеер не отдаёт состояние, команда продолжения не отправляется.")
+                .setNegativeButton("Отмена",null).setPositiveButton("Начать",(confirm,which)->{
+                    toast(TvPlaybackProbe.start(this,app.pkg,app.name));
+                }).show();
+        }).setNegativeButton("Отмена",null).show();
     }
     private static String playbackSignal(PlaybackDiagnosticHistory.Signal signal){
         switch(signal){
@@ -978,7 +1027,139 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
         prefs.edit().putString("weather_coords",coords).putString("weather_place",place).apply();
         resetForecast();render();if(foreground)checkForecast();
     }
-    private boolean haEnabled(){return prefs.getBoolean("ha_enabled",false);}
+    private int homeProvider(){return Math.max(0,Math.min(2,prefs.getInt("home_provider",prefs.getBoolean("ha_enabled",false)?1:0)));}
+    private boolean haEnabled(){return homeProvider()==1;}
+    private boolean yandexEnabled(){return homeProvider()==2;}
+
+    private void addYandexSettings(LinearLayout l){
+        addAlicePlaybackDiagnostics(l);
+        boolean configured=prefs.contains(YandexHome.TOKEN);
+        option(l,"Подключить аккаунт Яндекса",configured?"Токен сохранён":"Бета · токен OAuth",()->
+            edit("Подключить аккаунт Яндекса","Отладочный токен iot:view и iot:control","",true,v->{
+                if(!YandexHome.plausibleToken(v)){toast("Введите действительный токен OAuth");return;}
+                if(!Secrets.write(prefs,YandexHome.TOKEN,v)){toast("Не удалось защитить токен");return;}
+                prefs.edit().remove("yandex_visible").apply();
+                yandexGeneration++;yandexBusy=false;yandexEntries=Collections.emptyList();
+                refreshYandex();render();
+            }));
+        option(l,"Как получить токен","Инструкция Яндекса",()->{
+            try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(YandexHome.DOC)));}
+            catch(ActivityNotFoundException e){launcherDialog().setTitle("Инструкция Яндекса").setMessage(YandexHome.DOC).setPositiveButton("Закрыть",null).show();}
+        });
+        if(!configured)return;
+        option(l,"Пауза и продолжение через Яндекс","Проверить на телевизоре",this::chooseYandexTvPlayback);
+        option(l,"Обновить список из Яндекса",yandexStatus,this::refreshYandex);
+        option(l,"Что показывать в «Моём доме»","Устройства и сценарии",this::chooseYandexEntries);
+        option(l,"Отключить аккаунт Яндекса","Удалить токен с ТВ",()->launcherDialog()
+            .setTitle("Отключить аккаунт Яндекса?").setMessage("Токен и выбор устройств будут удалены с этого ТВ.")
+            .setNegativeButton("Отмена",null).setPositiveButton("Отключить",(d,w)->{
+                Secrets.write(prefs,YandexHome.TOKEN,"");prefs.edit().remove("yandex_visible").apply();
+                yandexGeneration++;yandexBusy=false;yandexEntries=Collections.emptyList();yandexStatus="Не подключено";render();
+            }).show());
+    }
+    private void chooseYandexTvPlayback(){
+        if(!yandexEnabled())return;
+        final String token=Secrets.read(prefs,YandexHome.TOKEN);
+        if(token.isEmpty()){toast("Подключите аккаунт Яндекса");return;}
+        final int generation=yandexGeneration;
+        toast("Ищу телевизоры с поддержкой паузы");
+        yandexIo.execute(()->{
+            try{
+                List<YandexTvPlayback.Target> targets=YandexTvPlayback.load(token);
+                ui.post(()->{
+                    if(generation!=yandexGeneration||isDestroyed()||!yandexEnabled()||!screen.equals("settings")||settingsSection!=4)return;
+                    if(targets.isEmpty()){toast("Яндекс не сообщил ни об одном ТВ с поддержкой паузы");return;}
+                    String[] names=new String[targets.size()];
+                    for(int i=0;i<names.length;i++){
+                        YandexTvPlayback.Target tv=targets.get(i);
+                        names[i]=tv.name+" · "+tv.id.substring(Math.max(0,tv.id.length()-6));
+                    }
+                    launcherDialog().setTitle("Проверить телевизор").setItems(names,(d,w)->{
+                        YandexTvPlayback.Target tv=targets.get(w);
+                        launcherDialog().setTitle(tv.name).setMessage("Для проверки без HAOS выберите телевизор, добавленный в Яндекс напрямую, а не через Home Assistant. Проверьте результат на экране ТВ.")
+                            .setNegativeButton("Отмена",null)
+                            .setNeutralButton("Пауза",(dialog,which)->sendYandexTvPlayback(tv,true,generation))
+                            .setPositiveButton("Продолжить",(dialog,which)->sendYandexTvPlayback(tv,false,generation)).show();
+                    }).setNegativeButton("Отмена",null).show();
+                });
+            }catch(Exception e){ui.post(()->{
+                if(generation==yandexGeneration&&!isDestroyed()&&yandexEnabled())toast("Не удалось получить телевизоры из Яндекса");
+            });}
+        });
+    }
+    private void sendYandexTvPlayback(YandexTvPlayback.Target tv,boolean pause,int generation){
+        if(!yandexEnabled()||generation!=yandexGeneration)return;
+        final String token=Secrets.read(prefs,YandexHome.TOKEN);
+        if(token.isEmpty()){toast("Подключите аккаунт Яндекса");return;}
+        yandexIo.execute(()->{
+            if(generation!=yandexGeneration)return;
+            String result;
+            try{YandexTvPlayback.sendPause(token,tv,pause);result="Яндекс принял команду. Проверьте воспроизведение на ТВ.";}
+            catch(Exception e){result="Яндекс не подтвердил команду";}
+            final String message=result;
+            ui.post(()->{if(generation==yandexGeneration&&!isDestroyed()&&yandexEnabled())toast(message);});
+        });
+    }
+    private void refreshYandex(){
+        if(!yandexEnabled()||yandexBusy||!prefs.contains(YandexHome.TOKEN))return;
+        runYandex(null);
+    }
+    private void runYandex(YandexHome.Entry action){
+        if(!yandexEnabled()||yandexBusy)return;
+        final int generation=yandexGeneration;
+        final String token=Secrets.read(prefs,YandexHome.TOKEN);
+        if(token.isEmpty()){toast("Подключите аккаунт Яндекса в настройках");return;}
+        yandexBusy=true;yandexStatus="Обновление…";
+        yandexIo.execute(()->{
+            List<YandexHome.Entry> loaded=null;String error=null;boolean sent=false;
+            try{
+                if(action!=null){YandexHome.send(token,action);sent=true;}
+                loaded=YandexHome.load(token);
+            }catch(SecurityException e){error="Доступ отклонён. Проверьте токен и права";}
+            catch(Exception e){error=sent?"Команда принята, статус не обновлён":action==null?"Список Яндекса недоступен":"Яндекс не подтвердил команду";}
+            List<YandexHome.Entry> next=loaded;String message=error;
+            ui.post(()->{
+                if(generation!=yandexGeneration||isDestroyed()||!yandexEnabled())return;
+                yandexBusy=false;
+                if(next!=null){yandexEntries=next;yandexStatus="Найдено: "+next.size();}
+                else{yandexEntries=Collections.emptyList();yandexStatus=message;}
+                if(screen.equals("house")||screen.equals("settings")&&settingsSection==4)render();
+                if(message!=null)toast(message);
+            });
+        });
+    }
+    private void chooseYandexEntries(){
+        if(yandexEntries.isEmpty()){toast(yandexBusy?"Дождитесь загрузки":"Сначала обновите список из Яндекса");refreshYandex();return;}
+        Set<String> selection=new HashSet<>(prefs.getStringSet("yandex_visible",Collections.emptySet()));
+        List<YandexHome.Entry> entries=yandexEntries;
+        String[] names=new String[entries.size()];boolean[] checked=new boolean[entries.size()];
+        for(int i=0;i<entries.size();i++){YandexHome.Entry e=entries.get(i);names[i]=e.room+" · "+e.name;checked[i]=selection.contains(e.key());}
+        launcherDialog().setTitle("Показывать в «Моём доме»").setMultiChoiceItems(names,checked,(d,w,on)->{
+            if(on)selection.add(entries.get(w).key());else selection.remove(entries.get(w).key());
+        }).setNegativeButton("Отмена",null).setPositiveButton("Сохранить",(d,w)->{
+            prefs.edit().putStringSet("yandex_visible",selection).apply();render();
+        }).show();
+    }
+    private void renderYandexHouse(){
+        heading("Мой дом · Алиса");connection.setText(yandexStatus);
+        LinearLayout tools=row();tools.addView(chip("settings","Выбрать устройства",this::chooseYandexEntries));
+        tools.addView(chip("settings","Обновить",this::refreshYandex));body.addView(tools);spacer(body,12);
+        Set<String> selection=prefs.getStringSet("yandex_visible",Collections.emptySet());
+        ScrollView scroll=new ScrollView(this);LinearLayout list=column();scroll.addView(list);
+        String previous="";
+        for(YandexHome.Entry e:yandexEntries){
+            if(!selection.contains(e.key()))continue;
+            if(!previous.equals(e.room)){list.addView(label(e.room,24,true));previous=e.room;}
+            if(e.kind.equals("scene"))list.addView(chip("star",e.name,()->launcherDialog()
+                .setTitle("Запустить сценарий?").setMessage(e.name).setNegativeButton("Отмена",null)
+                .setPositiveButton("Запустить",(d,w)->runYandex(e)).show()));
+            else if(e.on!=null)list.addView(chip("light",e.name+" · "+(e.on?"Включено":"Выключено"),()->runYandex(e)));
+            else list.addView(label(e.name+" · Без управления",22,false));
+        }
+        if(list.getChildCount()==0)list.addView(label(yandexBusy?"Загружаем устройства…":
+            prefs.contains(YandexHome.TOKEN)?"Выберите устройства для этой панели.":"Подключите аккаунт в настройках «Умный дом».",22,false));
+        body.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+    }
     private String weatherMode(){return WeatherSource.mode(haEnabled(),prefs.getString("weather_mode",WeatherSource.FALLBACK));}
     private WeatherSource.Sample haWeather(){
         if(!haEnabled()||!ha.isOnline())return null;
@@ -1209,6 +1390,7 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
     private String haOrigin(){return prefs.getString("ha_url","");}
     private long installedVersion(){if(cachedVersion!=Long.MIN_VALUE)return cachedVersion;try{return cachedVersion=ApkValidation.versionCode(getPackageManager().getPackageInfo(getPackageName(),0));}catch(Exception e){return Long.MAX_VALUE;}}
     private void configureOnline(Pairing.Credential credential){
+        if(!haEnabled()){online.configure("","","",null);ha.configure("","");return;}
         String stored=Secrets.read(prefs,REFRESH), manual=stored.isEmpty()?Secrets.read(prefs):"";
         online.configure(haOrigin(),stored,manual,credential);ha.configure(haOrigin(),online.access());online.refreshIfDue();
     }
