@@ -1,14 +1,14 @@
-name: Publish verified Nekovia TV 0.4.5-beta.4
+name: Publish verified Nekovia TV 0.4.5-beta.5
 on:
   push:
-    branches: ['delivery/v0.4.5-beta.4']
+    branches: ['delivery/v0.4.5-beta.5']
 permissions:
   contents: write
-concurrency: fntv-public-release-0-4-5-beta-4
+concurrency: fntv-public-release-0-4-5-beta-5
 jobs:
   publish:
     runs-on: ubuntu-24.04
-    if: github.ref == 'refs/heads/delivery/v0.4.5-beta.4'
+    if: github.ref == 'refs/heads/delivery/v0.4.5-beta.5'
     steps:
       - uses: android-actions/setup-android@v3
         with:
@@ -18,16 +18,16 @@ jobs:
       - name: Verify the signed package and publish
         env:
           GH_TOKEN: ${{ github.token }}
-          SOURCE_SHA: 7e4dab2fccae0dbc708522707199f408b0b93c22
-          EXPECTED_DIGEST: b64d0c1efda57727cf85f11a7238000963bc6c362ad844cea530c4f3aeaf1e05
-          BLOB_PARTS: f249e3f04d45d0afb4dcb586cc18b05ddb7de2bd 00f3940e01f33da04324afd36575bdcf080248b5 4460c38f4c8f0a49723b780b70d488ccc40b23e0 e03ae3a813ba9f8b70268ed200cf06e06d5cd4d3 df34ca5b814353da80bf24ad2eec8079f2eedf28 a7831406a79a1f83b68c4b9c3c2c3ab279e4ad9a eda443c4c32659940a9f37414c7bfd25fe5c01e2
+          SOURCE_SHA: 6f34584e4e054c45135230c2d644dbfdbc6a1c13
+          EXPECTED_DIGEST: 9876cca6194f333341b0898968957eb9cdd1bc2ed8334805c9619c4016a28bce
+          BLOB_PARTS: dc522061abd5d60b5efe248aaf6bce646163a55e 00d02700227d21127e783fd49ca7e3a8f4c1ebab 76addfa9900394ab47c1b6e83e120c1ea6c90997 f0f89c27f8a84d2c95a916976cced54ce384ca1a dca73de58e83882b0225c93310c7516b71afab8a 605a3be7ef75c8e629ab28caabbdf6ddfc567b01 46f165af2d7cb1a601fd053b5679c6b3d5950f01
           EXPECTED_CERT: 41ebf3742d244e448e8243e923665f8682f223636740c25484accfebe860d640
         shell: bash
         run: |
           set -euo pipefail
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$SOURCE_SHA" --jq .sha)" = "$SOURCE_SHA"
-          if gh release view v0.4.5-beta.4 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "v0.4.5-beta.4 already published"; exit 0
+          if gh release view v0.4.5-beta.5 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "v0.4.5-beta.5 already published"; exit 0
           fi
           apk="$RUNNER_TEMP/FamilyNet-TV.apk"
           archive="$RUNNER_TEMP/verified.zip"
@@ -41,7 +41,7 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" > "$RUNNER_TEMP/signers.txt"
           grep -Fx "Signer #1 certificate SHA-256 digest: $EXPECTED_CERT" "$RUNNER_TEMP/signers.txt"
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/apk-meta.txt"
-          grep -F "package: name='ru.familynet.tv' versionCode='200018' versionName='0.4.5-beta.4'" "$RUNNER_TEMP/apk-meta.txt"
+          grep -F "package: name='ru.familynet.tv' versionCode='200019' versionName='0.4.5-beta.5'" "$RUNNER_TEMP/apk-meta.txt"
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/apk-meta.txt"
           grep -Fx "application-label:'Nekovia TV'" "$RUNNER_TEMP/apk-meta.txt"
           apkFiles="$RUNNER_TEMP/apk-entries.txt"
@@ -49,14 +49,14 @@ jobs:
           if grep -q '^assets/seasonal/' "$apkFiles"; then exit 1; fi
           if grep -q '^assets/cat/' "$apkFiles"; then exit 1; fi
           cat > "$RUNNER_TEMP/notes.txt" <<'NOTES'
-          Nekovia TV · исправление ввода кода Яндекса.
-          - QR-вход больше не ограничен семью цифрами. Поле принимает полный код с буквами и цифрами и сохраняет регистр.
-          - После обновления откройте новый QR и введите только код подтверждения с сайта Яндекса, без ссылки, пароля или кода из СМС.
-          - Код по-прежнему обменивается напрямую у Яндекса, без сервера Nekovia. Ручной ввод токена оставлен как запасной вариант.
-          - Сборка и автоматические тесты прошли; реальный вход с TCL ещё не подтверждён.
+          Nekovia TV · системные медиакнопки Android.
+          - Настройки → Обновления → Тест медиакнопок Android. После запуска вернитесь к видео: через 15 секунд Android получит «Паузу», ещё через 3 секунды — «Продолжить».
+          - Android сам выбирает получателя. Закройте другие плееры и остановите трансляции. Результат проверяйте по видео: отчёт в Nekovia показывает отправку команды, а не реакцию плеера.
+          - Старая диагностика воспроизведения и служба доступа к уведомлениям удалены. Яндекс, HAOS, ADB, микрофон и внешние сервисы для теста не нужны.
+          - Автопауза по речи Алисы не включена. Маршрут команд на TCL ещё не подтверждён.
           - APK подписан прежним ключом. Стабильный канал не изменён.
           - MIT относится к коду, а не к оригинальной графике и сторонним знакам.
 
-          FamilyNet-TV-Version-Code: 200018
+          FamilyNet-TV-Version-Code: 200019
           NOTES
-          gh release create v0.4.5-beta.4 "$apk" --repo "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" --prerelease --latest=false --title "Nekovia TV 0.4.5-beta.4" --notes-file "$RUNNER_TEMP/notes.txt"
+          gh release create v0.4.5-beta.5 "$apk" --repo "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" --prerelease --latest=false --title "Nekovia TV 0.4.5-beta.5" --notes-file "$RUNNER_TEMP/notes.txt"
