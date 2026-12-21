@@ -35,3 +35,83 @@ jobs:
           done
       - name: Compile unsigned APK
         run: bash FamilyNetTV/tools/build.sh
+  publish-beta7:
+    needs: verify
+    if: github.event_name == 'push' && github.ref == 'refs/heads/release/0.4.5-beta.7'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency: nekovia-tv-release-0-4-5-beta-7
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools"
+      - name: Install Android SDK
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Restore official graphics from verified previous release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release download v0.4.5-beta.6 -p Nekovia-TV.apk --dir "$RUNNER_TEMP"
+          echo "d535a176247b134368dac6add435b39805cd664ac2c8f5eadc683d2d4a3dec3c  $RUNNER_TEMP/Nekovia-TV.apk" | sha256sum -c -
+          python3 - "$RUNNER_TEMP/Nekovia-TV.apk" <<'PY'
+          import sys, zipfile
+          from pathlib import Path
+          root = Path("FamilyNetTV/app/src/main/res")
+          with zipfile.ZipFile(sys.argv[1]) as apk:
+              for name in ("familynet_brand", "familynet_tv_mark", "familynet_tv_clear"):
+                  data = apk.read("res/drawable-nodpi-v4/" + name + ".webp")
+                  (root/"drawable"/(name+".xml")).unlink()
+                  (root/"drawable-nodpi"/(name+".webp")).write_bytes(data)
+              for name in ("anime","anixart","byebyedpi","lift","seena","tivimate"):
+                  name = "fn_dock_" + name
+                  data = apk.read("res/drawable-nodpi-v4/" + name + ".png")
+                  (root/"drawable-nodpi"/(name+".xml")).unlink()
+                  (root/"drawable-nodpi"/(name+".png")).write_bytes(data)
+          PY
+      - name: Build signed Nekovia TV
+        env:
+          KEYSTORE_B64: ${{ secrets.FAMILYNET_TV_KEYSTORE_B64 }}
+          SIGNING_PASSWORD: ${{ secrets.FAMILYNET_TV_KEYSTORE_PASSWORD }}
+          VERSION_NAME: "0.4.5-beta.7"
+          VERSION_CODE: "200021"
+        run: |
+          set -euo pipefail
+          umask 077
+          : "${KEYSTORE_B64:?Missing release keystore}" "${SIGNING_PASSWORD:?Missing release password}"
+          export SIGNING_KEYSTORE="$RUNNER_TEMP/nekovia-tv.p12"
+          trap 'rm -f "$SIGNING_KEYSTORE"' EXIT
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$SIGNING_KEYSTORE"
+          unset KEYSTORE_B64
+          bash FamilyNetTV/tools/build.sh
+          apk=FamilyNetTV/build/Nekovia-TV.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" > "$RUNNER_TEMP/signers.txt"
+          grep -Fx 'Signer #1 certificate SHA-256 digest: 41ebf3742d244e448e8243e923665f8682f223636740c25484accfebe860d640' "$RUNNER_TEMP/signers.txt"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/apk-meta.txt"
+          grep -F "package: name='ru.nekovia.tv' versionCode='200021' versionName='0.4.5-beta.7'" "$RUNNER_TEMP/apk-meta.txt"
+          grep -Fx "sdkVersion:'26'" "$RUNNER_TEMP/apk-meta.txt"
+          grep -Fx "targetSdkVersion:'35'" "$RUNNER_TEMP/apk-meta.txt"
+          grep -Fx "application-label:'Nekovia TV'" "$RUNNER_TEMP/apk-meta.txt"
+      - name: Publish preliminary release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view v0.4.5-beta.7 >/dev/null 2>&1; then
+            echo "Release already exists; refusing to replace it"; exit 1
+          fi
+          cat > "$RUNNER_TEMP/notes.txt" <<'NOTES'
+          - Целевой Android API повышен до 35 (Android 15).
+          - Минимальная версия Android 8.0 (API 26) сохранена.
+          - Сохранены прежний Android ID, фирменные иконки, подпись и механизм обновления.
+          - Предварительный выпуск; проверка на телевизоре потребуется после установки.
+
+          Nekovia-TV-Version-Code: 200021
+          NOTES
+          gh release create v0.4.5-beta.7 FamilyNetTV/build/Nekovia-TV.apk --target "$GITHUB_SHA" --prerelease --latest=false --title "Nekovia TV 0.4.5-beta.7" --notes-file "$RUNNER_TEMP/notes.txt"

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Preserve the established TV full-screen geometry and dialog insets on API 35. -->
+    <style name="FamilyNetTheme" parent="FamilyNetThemeBase">
+        <item name="android:windowOptOutEdgeToEdgeEnforcement">true</item>
+    </style>
+    <style name="FamilyNetDialogTheme" parent="FamilyNetDialogThemeBase">
+        <item name="android:windowOptOutEdgeToEdgeEnforcement">true</item>
+    </style>
+</resources>

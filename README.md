@@ -36,7 +36,7 @@ autumn-day.webp    autumn-night.webp
 
 ## Сборка
 
-Нужны JDK 17, Android SDK Platform 35 и Build-Tools 35.0.0.
+Нужны JDK 17, Android SDK Platform 35 и Build-Tools 35.0.0. Начиная с 0.4.5-beta.7: целевой API 35 (Android 15), минимальный API 26 (Android 8.0).
 Укажите путь к SDK в `ANDROID_SDK_ROOT` и выполните `bash FamilyNetTV/tools/build.sh`.
 Без параметров подписи получится APK для проверки сборки, не для установки.
 

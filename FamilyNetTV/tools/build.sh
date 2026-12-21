@@ -16,7 +16,7 @@ fetch https://repo.maven.apache.org/maven2/org/slf4j/slf4j-api/2.0.13/slf4j-api-
 fetch https://repo.maven.apache.org/maven2/com/google/zxing/core/3.5.3/core-3.5.3.jar deps/zxing.jar 8d8064c1636fdaef7189dd9055c7d59950a8940a12f2293956446ec3c109fd82
 "$BUILD_TOOLS/aapt2" compile --dir app/src/main/res -o "$OUT/res.zip"
 "$BUILD_TOOLS/aapt2" link -I "$ANDROID_JAR" --manifest app/src/main/AndroidManifest.xml --java "$OUT/gen" \
-    --min-sdk-version 26 --target-sdk-version 32 --version-code "$VERSION_CODE" --version-name "$VERSION_NAME" \
+    --min-sdk-version 26 --target-sdk-version 35 --version-code "$VERSION_CODE" --version-name "$VERSION_NAME" \
     -o "$OUT/resources.apk" "$OUT/res.zip"
 find app/src/main/java "$OUT/gen" -name '*.java' -print > "$OUT/sources.txt"
 CP="deps/Java-WebSocket.jar:deps/slf4j-api.jar:deps/zxing.jar"
