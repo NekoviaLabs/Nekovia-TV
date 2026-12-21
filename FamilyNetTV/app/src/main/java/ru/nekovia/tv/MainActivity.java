@@ -1,4 +1,4 @@
-package ru.familynet.tv;
+package ru.nekovia.tv;
 
 import android.app.*;
 import android.content.*;
@@ -93,7 +93,15 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
             ||getPackageManager().hasSystemFeature(PackageManager.FEATURE_LEANBACK);
         if(television)getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         immersive();
-        prefs=getSharedPreferences("familynet_tv",MODE_PRIVATE);ha=new HaClient(this);online=new OnlineFeatures(this);online.setBeta(prefs.getBoolean("github_beta",false));wallStore=new WallpaperStore(this);wallPack=new WallpaperPack(this);fujiPack=new WallpaperPack(this,true);localWalls=new LocalWallpaper(this);fujiReady=fujiPack.ready();auroraReady=wallPack.ready();
+        prefs=getSharedPreferences("familynet_tv",MODE_PRIVATE);
+        // A fresh beta installation follows beta updates; keep explicit user choices.
+        if(!prefs.contains("github_beta")){
+            boolean betaBuild=false;
+            try{String version=getPackageManager().getPackageInfo(getPackageName(),0).versionName;
+                betaBuild=version!=null&&version.contains("-beta.");}catch(Exception ignored){}
+            prefs.edit().putBoolean("github_beta",betaBuild).apply();
+        }
+        ha=new HaClient(this);online=new OnlineFeatures(this);online.setBeta(prefs.getBoolean("github_beta",false));wallStore=new WallpaperStore(this);wallPack=new WallpaperPack(this);fujiPack=new WallpaperPack(this,true);localWalls=new LocalWallpaper(this);fujiReady=fujiPack.ready();auroraReady=wallPack.ready();
         root=new FrameLayout(this);wallpaper=new ImageView(this);wallpaper.setScaleType(ImageView.ScaleType.CENTER_CROP);wallpaper.setBackgroundColor(0xff1a2636);
         root.addView(wallpaper,new FrameLayout.LayoutParams(-1,-1));shade=new View(this);root.addView(shade,new FrameLayout.LayoutParams(-1,-1));
         body=new LinearLayout(this);body.setOrientation(LinearLayout.VERTICAL);root.addView(body,new FrameLayout.LayoutParams(-1,-1));setContentView(root);
@@ -1541,5 +1549,5 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
             });
         });
     }
-    private void installUpdate(){try{Intent i=new Intent(Intent.ACTION_VIEW);i.setDataAndType(Uri.parse("content://ru.familynet.tv.update/apk"),"application/vnd.android.package-archive");i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);startActivity(i);}catch(Exception e){toast("Не удалось открыть системный установщик Android");}}
+    private void installUpdate(){try{Intent i=new Intent(Intent.ACTION_VIEW);i.setDataAndType(Uri.parse("content://"+getPackageName()+".update/apk"),"application/vnd.android.package-archive");i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);startActivity(i);}catch(Exception e){toast("Не удалось открыть системный установщик Android");}}
 }

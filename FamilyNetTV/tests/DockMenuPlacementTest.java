@@ -1,4 +1,4 @@
-package ru.familynet.tv;
+package ru.nekovia.tv;
 
 public final class DockMenuPlacementTest {
     private static void must(boolean condition){if(!condition)throw new AssertionError();}

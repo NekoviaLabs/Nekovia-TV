@@ -1,4 +1,4 @@
-package ru.familynet.tv;
+package ru.nekovia.tv;
 
 public final class HomeViewportTest {
     private static void must(boolean condition){if(!condition)throw new AssertionError();}

@@ -1,4 +1,4 @@
-package ru.familynet.tv;
+package ru.nekovia.tv;
 
 import android.content.Context;
 import java.io.*;
@@ -26,7 +26,7 @@ final class ReleaseUpdate {
         HttpURLConnection c=(HttpURLConnection)uri.toURL().openConnection();
         c.setInstanceFollowRedirects(false);
         c.setConnectTimeout(6000);c.setReadTimeout(readTimeout);c.setUseCaches(false);
-        c.setRequestProperty("User-Agent","FamilyNet-TV");
+        c.setRequestProperty("User-Agent","Nekovia-TV");
         return c;
     }
     static Info check(long installed,boolean beta) throws Exception {
@@ -60,9 +60,15 @@ final class ReleaseUpdate {
         boolean prerelease=release.getBoolean("prerelease");
         if(prerelease&&!beta)throw new IOException("Not a stable release");
         String tag=release.getString("tag_name"), name=GithubReleasePolicy.name(tag,prerelease);
+        JSONArray assets=release.getJSONArray("assets");
+        boolean compatible=false;
+        for(int i=0;i<assets.length();i++){
+            if(GithubReleasePolicy.ASSET.equals(assets.getJSONObject(i).optString("name"))){compatible=true;break;}
+        }
+        // The pre-migration stable release has the old Android application ID.
+        if(!compatible)return null;
         long code=GithubReleasePolicy.code(release.optString("body"));
         if(code<=installed)return null;
-        JSONArray assets=release.getJSONArray("assets");
         Info result=null;
         for(int i=0;i<assets.length();i++){
             JSONObject a=assets.getJSONObject(i);

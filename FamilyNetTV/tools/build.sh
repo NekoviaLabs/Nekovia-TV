@@ -34,7 +34,7 @@ cp "$OUT/resources.apk" "$OUT/unaligned.apk"
 "$BUILD_TOOLS/zipalign" -f -p 4 "$OUT/unaligned.apk" "$OUT/unsigned.apk"
 if [[ -n "${SIGNING_KEYSTORE:-}" ]];then
   : "${SIGNING_PASSWORD:?Set SIGNING_PASSWORD}"
-  "$BUILD_TOOLS/apksigner" sign --ks "$SIGNING_KEYSTORE" --ks-key-alias "${SIGNING_ALIAS:-familynet-tv}" --ks-pass env:SIGNING_PASSWORD --key-pass env:SIGNING_PASSWORD --out "$OUT/FamilyNet-TV.apk" "$OUT/unsigned.apk"
-  "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$OUT/FamilyNet-TV.apk"
-  ls -lh "$OUT/FamilyNet-TV.apk"
+  "$BUILD_TOOLS/apksigner" sign --ks "$SIGNING_KEYSTORE" --ks-key-alias "${SIGNING_ALIAS:-familynet-tv}" --ks-pass env:SIGNING_PASSWORD --key-pass env:SIGNING_PASSWORD --out "$OUT/Nekovia-TV.apk" "$OUT/unsigned.apk"
+  "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$OUT/Nekovia-TV.apk"
+  ls -lh "$OUT/Nekovia-TV.apk"
 else ls -lh "$OUT/unsigned.apk";echo 'Unsigned APK (signing key is required for installation and upgrades).';fi

@@ -1,4 +1,4 @@
-package ru.familynet.tv;
+package ru.nekovia.tv;
 import android.content.Context;
 import android.graphics.*;
 import android.view.View;

@@ -3,7 +3,7 @@
   "name": "FamilyNet TV",
   "version": "0.3.0",
   "dependencies": ["http"],
-  "documentation": "https://github.com/infernal2210/FamilyNet-TV",
+  "documentation": "https://github.com/NekoviaLabs/Nekovia-TV",
   "codeowners": [],
   "iot_class": "local_push"
 }

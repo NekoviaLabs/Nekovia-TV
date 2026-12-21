@@ -1,4 +1,4 @@
-package ru.familynet.tv;
+package ru.nekovia.tv;
 
 final class HomeViewport {
     private HomeViewport() {}

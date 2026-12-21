@@ -1,4 +1,4 @@
-package ru.familynet.tv;
+package ru.nekovia.tv;
 public final class DockOrderTest {
     private static void equal(Object result,Object expected){if(!result.equals(expected))throw new AssertionError(result+" != "+expected);}
     public static void main(String[] args) {

@@ -1,4 +1,4 @@
-package ru.familynet.tv;
+package ru.nekovia.tv;
 
 import android.content.Context;
 import android.graphics.Bitmap;
@@ -12,11 +12,11 @@ import java.util.zip.*;
 
 final class WallpaperPack {
     static final String TITLE="Северное сияние · 4K";
-    static final String URL="https://raw.githubusercontent.com/infernal2210/FamilyNet-TV/b6e861184ed4d834490d147ef07f99d9a14c5b06/wallpaper-packs/aurora-neutral-v1.zip";
+    static final String URL="https://raw.githubusercontent.com/NekoviaLabs/Nekovia-TV/b6e861184ed4d834490d147ef07f99d9a14c5b06/wallpaper-packs/aurora-neutral-v1.zip";
     static final String SHA="e0b7ed4c0e1886d5561fa2503cd3b586b66ba595d602d23cf174d05b0bf51bfc";
     static final int SIZE=86505;
     static final String FUJI_TITLE="Фудзи · четыре сезона";
-    static final String FUJI_URL="https://github.com/infernal2210/FamilyNet-TV/releases/download/wallpapers-fuji-v1/fuji-four-seasons-v1.zip";
+    static final String FUJI_URL="https://github.com/NekoviaLabs/Nekovia-TV/releases/download/wallpapers-fuji-v1/fuji-four-seasons-v1.zip";
     static final String FUJI_SHA="e5e4e92dd0a53a689256ef3115bff046717c72b4a3c9a6a48586331af99be4a4";
     static final int FUJI_SIZE=1351100;
     private static final int IMAGE_LIMIT=512*1024;

@@ -1,4 +1,4 @@
-package ru.familynet.tv;
+package ru.nekovia.tv;
 
 import android.content.SharedPreferences;
 import android.security.keystore.KeyGenParameterSpec;

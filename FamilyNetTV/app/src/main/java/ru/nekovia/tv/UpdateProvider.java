@@ -1,4 +1,4 @@
-package ru.familynet.tv;
+package ru.nekovia.tv;
 
 import android.content.ContentProvider;
 import android.content.ContentValues;
@@ -24,7 +24,7 @@ public final class UpdateProvider extends ContentProvider {
     @Override public Cursor query(Uri uri,String[] projection,String selection,String[] args,String sort){
         File f=file(uri);String[] cols=projection==null?new String[]{OpenableColumns.DISPLAY_NAME,OpenableColumns.SIZE}:projection;
         MatrixCursor c=new MatrixCursor(cols);Object[] row=new Object[cols.length];
-        for(int i=0;i<cols.length;i++)row[i]=OpenableColumns.DISPLAY_NAME.equals(cols[i])?"FamilyNet-TV.apk":OpenableColumns.SIZE.equals(cols[i])?f.length():null;
+        for(int i=0;i<cols.length;i++)row[i]=OpenableColumns.DISPLAY_NAME.equals(cols[i])?"Nekovia-TV.apk":OpenableColumns.SIZE.equals(cols[i])?f.length():null;
         c.addRow(row);return c;
     }
     @Override public Uri insert(Uri u,ContentValues v){throw new UnsupportedOperationException();}

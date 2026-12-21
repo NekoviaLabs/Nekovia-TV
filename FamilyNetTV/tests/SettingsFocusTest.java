@@ -1,4 +1,4 @@
-package ru.familynet.tv;
+package ru.nekovia.tv;
 public final class SettingsFocusTest {
     private static void eq(int want,int got){if(want!=got)throw new AssertionError(want+" != "+got);}
     public static void main(String[] args){

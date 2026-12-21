@@ -1,4 +1,4 @@
-package ru.familynet.tv;
+package ru.nekovia.tv;
 
 /** Favorite slot numbers are stable; only their display order changes. */
 final class DockOrder {

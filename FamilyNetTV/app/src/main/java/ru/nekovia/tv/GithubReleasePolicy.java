@@ -1,4 +1,4 @@
-package ru.familynet.tv;
+package ru.nekovia.tv;
 
 import java.io.IOException;
 import java.net.URI;
@@ -6,12 +6,12 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 final class GithubReleasePolicy {
-    static final String REPO="infernal2210/FamilyNet-TV";
-    static final String ASSET="FamilyNet-TV.apk";
+    static final String REPO="NekoviaLabs/Nekovia-TV";
+    static final String ASSET="Nekovia-TV.apk";
     static final String LATEST="https://api.github.com/repos/"+REPO+"/releases/latest";
     static final String RECENT="https://api.github.com/repos/"+REPO+"/releases?per_page=10";
     private static final String VERSION="[0-9]{1,6}\\.[0-9]{1,6}\\.[0-9]{1,6}";
-    private static final Pattern CODE=Pattern.compile("(?m)^FamilyNet-TV-Version-Code:[ \\t]*([1-9][0-9]{0,9})[ \\t]*\\r?$");
+    private static final Pattern CODE=Pattern.compile("(?m)^Nekovia-TV-Version-Code:[ \\t]*([1-9][0-9]{0,9})[ \\t]*\\r?$");
 
     static String name(String tag) throws IOException {
         return name(tag,false);

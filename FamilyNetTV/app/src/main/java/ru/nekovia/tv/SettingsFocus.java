@@ -1,4 +1,4 @@
-package ru.familynet.tv;
+package ru.nekovia.tv;
 
 /** Vertical D-pad movement is clamped to the visible settings pane. */
 final class SettingsFocus {

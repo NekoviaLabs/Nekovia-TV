@@ -1,4 +1,4 @@
-package ru.familynet.tv;
+package ru.nekovia.tv;
 final class SettingsSyncTest {
     private static void eq(boolean b){if(!b)throw new AssertionError();}
     public static void main(String[] args){

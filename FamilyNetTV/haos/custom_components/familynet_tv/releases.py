@@ -6,7 +6,7 @@ from time import monotonic
 from urllib.parse import urlsplit
 import aiohttp
 
-API = "https://api.github.com/repos/infernal2210/FamilyNet-TV"
+API = "https://api.github.com/repos/NekoviaLabs/Nekovia-TV"
 TAG = re.compile(r"familynet-tv-build-([1-9][0-9]{0,8})")
 NAME = re.compile(r"^FamilyNet-TV-Version:\s*([0-9]+\.[0-9]+\.[0-9]+-b[0-9]+)\s*$", re.M)
 DIGEST = re.compile(r"sha256:([a-f0-9]{64})")
