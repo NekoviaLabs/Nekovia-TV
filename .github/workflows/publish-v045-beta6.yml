@@ -1,0 +1,65 @@
+name: Publish Nekovia TV 0.4.5-beta.6
+on:
+  push:
+    branches: ['delivery/v0.4.5-beta.6']
+permissions:
+  contents: write
+  actions: read
+concurrency: nekovia-tv-release-0-4-5-beta-6
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    if: github.ref == 'refs/heads/delivery/v0.4.5-beta.6'
+    steps:
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools"
+      - name: Install Android verification tools
+        run: sdkmanager "build-tools;35.0.0"
+      - name: Verify the signed package and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: 8e1ab8011c0bb747cf9eae6fc3a98b68fc94ac4d
+          EXPECTED_DIGEST: d535a176247b134368dac6add435b39805cd664ac2c8f5eadc683d2d4a3dec3c
+          BLOB_PARTS: 9b4dbf3f629d5e56a4fa43ac8fc0d3b4642f7766 8a7e54de65c4c47eac9ec2fe2c39bce8f000ef8c fb16e6aeede7dda90ec838e686f858571cb6ce8e 7c6e5eb94f3a23cb3574ce073da4c717ff63a94f e9269d57efe4dad5a03aef1a3baea32f165fc6a5
+          EXPECTED_CERT: 41ebf3742d244e448e8243e923665f8682f223636740c25484accfebe860d640
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$SOURCE_SHA" --jq .sha)" = "$SOURCE_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/50773102556" --jq .head_sha)" = "$SOURCE_SHA"
+          for i in {1..30}; do
+            result="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/50773102556" --jq .conclusion)"
+            if [ "$result" = success ]; then break; fi
+            if [ -n "$result" ] && [ "$result" != null ]; then echo "Source CI: $result"; exit 1; fi
+            sleep 10
+          done
+          test "$result" = success
+          if gh release view v0.4.5-beta.6 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "v0.4.5-beta.6 already published"; exit 0
+          fi
+          apk="$RUNNER_TEMP/Nekovia-TV.apk"
+          archive="$RUNNER_TEMP/verified.zip"
+          : > "$archive"
+          for part in $BLOB_PARTS; do
+            gh api "repos/$GITHUB_REPOSITORY/git/blobs/$part" --jq .content | base64 --decode >> "$archive"
+          done
+          test "$(unzip -Z1 "$archive")" = "Nekovia-TV.apk"
+          unzip -p "$archive" Nekovia-TV.apk > "$apk"
+          printf '%s  %s\n' "$EXPECTED_DIGEST" "$apk" | sha256sum -c -
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" > "$RUNNER_TEMP/signers.txt"
+          grep -Fx "Signer #1 certificate SHA-256 digest: $EXPECTED_CERT" "$RUNNER_TEMP/signers.txt"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/apk-meta.txt"
+          grep -F "package: name='ru.nekovia.tv' versionCode='200020' versionName='0.4.5-beta.6'" "$RUNNER_TEMP/apk-meta.txt"
+          grep -Fx "application-label:'Nekovia TV'" "$RUNNER_TEMP/apk-meta.txt"
+          cat > "$RUNNER_TEMP/notes.txt" <<'NOTES'
+          Nekovia TV · миграция на новый адрес GitHub и новый Android-пакет.
+          - Новый репозиторий: NekoviaLabs/Nekovia-TV. Обновления и оба набора обоев загружаются с нового адреса.
+          - Android ID: ru.nekovia.tv. APK: Nekovia-TV.apk. Это отдельное приложение; старая версия ru.familynet.tv и её данные не удаляются, настройки требуется задать заново.
+          - Установите APK вручную и выберите новый Nekovia TV домашним экраном. Последующие обновления нового пакета будут приходить через GitHub; бета-канал включён при первой установке бета-версии.
+          - Подписано прежним ключом. Фирменный логотип и иконки сохранены. Стабильный релиз не изменён.
+          - MIT относится к коду, а не к оригинальной графике и сторонним знакам.
+
+          Nekovia-TV-Version-Code: 200020
+          NOTES
+          gh release create v0.4.5-beta.6 "$apk" --repo "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" --prerelease --latest=false --title "Nekovia TV 0.4.5-beta.6" --notes-file "$RUNNER_TEMP/notes.txt"
