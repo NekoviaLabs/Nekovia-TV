@@ -99,9 +99,10 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
     private boolean smartRendering;
     private boolean television;
     private String screen="home",status="Настройте HAOS",wallKey="";
-    private volatile boolean foreground=false;private boolean ambient=false,dimmed=false,standbyRequested=false,firstFetch=true,wallBusy=false;
+    private volatile boolean foreground=false;private boolean firstFetch=true,wallBusy=false;
+    private final PanelCareState panelCare=new PanelCareState();
     private String wallDisplayed="",wallWanted="",wallStatus="Ожидание"; private long wallNext=0,wallHoldUntil=0; private boolean wallStoreRefresh=false;
-    private long userAt=SystemClock.elapsedRealtime();private int lastPosition=-1;
+    private long userAt=SystemClock.elapsedRealtime();
     private final Set<AlertDialog> ownedDialogs=Collections.newSetFromMap(new WeakHashMap<AlertDialog,Boolean>());
     private AlertDialog pairDialog;private Pairing.Session pairSession;private TextView pairStatus,remoteStatus;private View updateChip;private boolean downloading;private ReleaseUpdate.Info release;
     private float scale=1;
@@ -113,7 +114,7 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
         if(!foreground)return;
         long now=SystemClock.elapsedRealtime();
         if(now>=clockDue){refreshClock();checkWallpaper();clockDue=now+LauncherTiming.untilMinute(System.currentTimeMillis());}
-        if(netIcon!=null&&!ambient&&now>=networkNext)refreshNetwork();
+        if(netIcon!=null&&!panelCare.ambient&&now>=networkNext)refreshNetwork();
         if(now>=forecastDeadline())checkForecast();
         if(now>=idleDeadline())applyIdle();
         if(now>=wallDeadline())checkWallpaper();
@@ -123,7 +124,7 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
     }
     private long idleDeadline(){
         if(!screen.equals("home")||dockMenu!=null||movingFavorite>=0||!HomeViewport.allowsPanelCare(television))return LauncherTiming.NEVER;
-        return LauncherTiming.idleNext(userAt,SystemClock.elapsedRealtime(),idleHide(),prefs.getInt("dim",5),prefs.getInt("sleep",15),ambient,dimmed,standbyRequested);
+        return LauncherTiming.idleNext(userAt,SystemClock.elapsedRealtime(),idleHide(),prefs.getInt("dim",5),prefs.getInt("sleep",15),panelCare.ambient,panelCare.dimmed,panelCare.standbyRequested);
     }
     private long forecastDeadline(){
         if(forecastBusy||prefs.getString("weather_coords","").isEmpty())return LauncherTiming.NEVER;
@@ -142,7 +143,7 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
         ui.removeCallbacks(runDueWork);
         if(!foreground||isDestroyed())return;
         long due=Math.min(clockDue,Math.min(onlineCheckDue,haEnabled()?onlineRefreshDue:LauncherTiming.NEVER));
-        if(netIcon!=null&&!ambient)due=Math.min(due,networkNext);
+        if(netIcon!=null&&!panelCare.ambient)due=Math.min(due,networkNext);
         due=Math.min(due,Math.min(forecastDeadline(),Math.min(idleDeadline(),wallDeadline())));
         if(due!=LauncherTiming.NEVER)ui.postDelayed(runDueWork,Math.max(0,due-SystemClock.elapsedRealtime()));
     }
@@ -227,7 +228,7 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
     @Override public boolean dispatchTouchEvent(MotionEvent e){
         if(e.getActionMasked()==MotionEvent.ACTION_DOWN){
             userAt=SystemClock.elapsedRealtime();scheduleWork();
-            if(ambient){resetIdle();scheduleWork();}
+            if(panelCare.ambient){resetIdle();scheduleWork();}
         }
         return super.dispatchTouchEvent(e);
     }
@@ -252,12 +253,12 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
         if(e.getAction()==KeyEvent.ACTION_DOWN){
             boolean nav=e.getKeyCode()==KeyEvent.KEYCODE_DPAD_UP||e.getKeyCode()==KeyEvent.KEYCODE_DPAD_DOWN||e.getKeyCode()==KeyEvent.KEYCODE_DPAD_LEFT||e.getKeyCode()==KeyEvent.KEYCODE_DPAD_RIGHT||e.getKeyCode()==KeyEvent.KEYCODE_DPAD_CENTER||e.getKeyCode()==KeyEvent.KEYCODE_ENTER||e.getKeyCode()==KeyEvent.KEYCODE_BACK;
             userAt=SystemClock.elapsedRealtime();scheduleWork();
-            if(ambient&&nav){resetIdle();scheduleWork();if(dock!=null&&dock.getChildCount()>0)dock.getChildAt(0).requestFocus();return true;}
-            if(ambient||dimmed||standbyRequested){resetIdle();scheduleWork();}
+            if(panelCare.ambient&&nav){resetIdle();scheduleWork();if(dock!=null&&dock.getChildCount()>0)dock.getChildAt(0).requestFocus();return true;}
+            if(panelCare.ambient||panelCare.dimmed||panelCare.standbyRequested){resetIdle();scheduleWork();}
         }return super.dispatchKeyEvent(e);
     }
-    @Override public void onBackPressed(){if(movingFavorite>=0){finishMove(false);return;}if(screen.startsWith("room:")||screen.equals("lights")||screen.equals("climate"))go("house");else if(!screen.equals("home"))go("home");else if(!ambient){userAt=SystemClock.elapsedRealtime()-idleHide()*60000L;applyIdle();scheduleWork();}}
-    private void go(String s){if(isSmartScreen(s)&&!s.equals(screen)&&!(s.equals("house")&&isSmartScreen(screen)))smartFocus.clear(s);if(s.equals("settings")&&!screen.equals("settings")){settingsSection=0;settingsFocus="section:0";settingsY=0;}screen=s;if(s.equals("house")&&yandexEnabled())refreshYandex();if((s.equals("house")||s.equals("lights")||s.equals("climate"))&&haEnabled())loadHaRooms(false);userAt=SystemClock.elapsedRealtime();scheduleWork();ambient=false;dimmed=false;standbyRequested=false;render();}
+    @Override public void onBackPressed(){if(movingFavorite>=0){finishMove(false);return;}if(screen.startsWith("room:")||screen.equals("lights")||screen.equals("climate"))go("house");else if(!screen.equals("home"))go("home");else if(!panelCare.ambient){userAt=SystemClock.elapsedRealtime()-idleHide()*60000L;applyIdle();scheduleWork();}}
+    private void go(String s){if(isSmartScreen(s)&&!s.equals(screen)&&!(s.equals("house")&&isSmartScreen(screen)))smartFocus.clear(s);if(s.equals("settings")&&!screen.equals("settings")){settingsSection=0;settingsFocus="section:0";settingsY=0;}screen=s;if(s.equals("house")&&yandexEnabled())refreshYandex();if((s.equals("house")||s.equals("lights")||s.equals("climate"))&&haEnabled())loadHaRooms(false);userAt=SystemClock.elapsedRealtime();scheduleWork();panelCare.reset();render();}
     int u(float n){return Math.max(1,Math.round(n*scale));}
     private TextView label(String t,float size,boolean bold){TextView v=new TextView(this);v.setText(t);v.setTextSize(TypedValue.COMPLEX_UNIT_PX,u(size));v.setTextColor(0xfff2f4f8);v.setGravity(Gravity.CENTER_VERTICAL);v.setFontFeatureSettings("kern");if(bold)v.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));return v;}
     private LinearLayout row(){LinearLayout r=new LinearLayout(this);r.setOrientation(LinearLayout.HORIZONTAL);r.setGravity(Gravity.CENTER_VERTICAL);return r;}
@@ -322,7 +323,7 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
         else if(screen.startsWith("room:"))renderRoom(Integer.parseInt(screen.substring(5)));
         else if(screen.equals("lights")||screen.equals("climate"))renderQuick(screen);
         if(epoch!=renderEpoch)return;
-        refreshClock();refreshLive();checkWallpaper();resetIdle();scheduleWork();
+        refreshClock();refreshLive();checkWallpaper();restoreIdlePresentation();scheduleWork();
         if(isSmartScreen(screen)){smartRenderedScreen=screen;restoreSmartFocus(epoch);}
         smartRendering=false;
         if(screen.equals("settings")&&settingsScroll!=null){
@@ -480,7 +481,7 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
             body.addView(guidance,new LinearLayout.LayoutParams(-1,-2));
         }
         body.addView(dock,new LinearLayout.LayoutParams(-1,-2));
-        View last=dock.findViewWithTag("dock:"+dockFocus);if(last!=null)last.requestFocus();else if(dock.getChildCount()>0)dock.getChildAt(0).requestFocus();
+        if(!panelCare.ambient){View last=dock.findViewWithTag("dock:"+dockFocus);if(last!=null)last.requestFocus();else if(dock.getChildCount()>0)dock.getChildAt(0).requestFocus();}
     }
     private GradientDrawable dockFocusSurface(String icon,boolean dragging){
         int color=dragging?0xff59472a:icon.equals("yt")?0xff54283e:0xff33304e;
@@ -1646,7 +1647,7 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
         WeatherSource.Sample sample=effectiveWeather();String c=sample==null?"":sample.condition;
         updateText(weather,sample==null?" —°":String.format(ru," %.0f°",sample.celsius).replace('-', '−'));
         updateText(weatherDesc,weatherRussian(c));
-        if(weatherCredit!=null){int visibility=!ambient&&sample!=null&&sample==webWeather?View.VISIBLE:View.GONE;if(weatherCredit.getVisibility()!=visibility)weatherCredit.setVisibility(visibility);}
+        if(weatherCredit!=null){int visibility=!panelCare.ambient&&sample!=null&&sample==webWeather?View.VISIBLE:View.GONE;if(weatherCredit.getVisibility()!=visibility)weatherCredit.setVisibility(visibility);}
         View old=((View)weather.getParent()).findViewWithTag("weather_icon");
         String ico=c.contains("snow")?"snow":c.contains("rain")||c.contains("pour")?"rain":c.equals("sunny")?"sun":c.equals("clear-night")?"moon":"cloud";
         if(old instanceof Icons)((Icons)old).setKind(ico);
@@ -1817,10 +1818,55 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
         wallStatus=result.status;if(wallInfo!=null)updateText(wallInfo,wallMenuStatus()+"  ›");
     }
     private int idleHide(){return prefs.getInt("hide",2);}
-    private void resetIdle(){if(!screen.equals("home"))return;ambient=false;dimmed=false;standbyRequested=false;lastPosition=-1;if(dock!=null)dock.setVisibility(View.VISIBLE);if(quick!=null)quick.setVisibility(View.VISIBLE);refreshReleaseUi();if(header!=null){header.animate().cancel();header.setTranslationY(0);header.setTranslationX(0);}if(networkButtons!=null)networkButtons.setVisibility(View.VISIBLE);refreshLive();shade.setBackground(homeShade());if(television)getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);}
-    private void applyIdle(){if(!screen.equals("home")||dockMenu!=null||movingFavorite>=0||!HomeViewport.allowsPanelCare(television))return;long minutes=(SystemClock.elapsedRealtime()-userAt)/60000;if(minutes>=idleHide()&&!ambient){ambient=true;if(dock!=null)dock.setVisibility(View.INVISIBLE);if(quick!=null)quick.setVisibility(View.INVISIBLE);if(networkButtons!=null)networkButtons.setVisibility(View.INVISIBLE);refreshLive();root.clearFocus();}
-        if(ambient){refreshReleaseUi();int pos=(int)(minutes/2)%3;if(pos!=lastPosition){lastPosition=pos;if(header!=null)header.animate().translationY(pos==0?0:pos==1?u(125):u(235)).setDuration(500).start();}if(minutes>=Math.max(idleHide(),prefs.getInt("dim",5))&&!dimmed){dimmed=true;shade.setBackgroundColor(0x77000000);}
-            if(minutes>=Math.max(idleHide(),prefs.getInt("sleep",15))&&!standbyRequested){standbyRequested=true;getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);String tv=prefs.getString("tv_entity","");if(haEnabled()&&ha.isOnline()&&prefs.getBoolean("auto_standby",false)&&tv.startsWith("media_player."))ha.service("media_player","turn_off",tv,null);}}
+    private void resetIdle(){
+        if(!screen.equals("home"))return;
+        panelCare.reset();
+        restoreIdlePresentation();
+    }
+    // Rendering new Views must never change the session's idle state or send a standby command.
+    private void restoreIdlePresentation(){
+        if(!screen.equals("home"))return;
+        boolean hidden=panelCare.ambient;
+        int visibility=hidden?View.INVISIBLE:View.VISIBLE;
+        if(dock!=null)dock.setVisibility(visibility);
+        if(quick!=null)quick.setVisibility(visibility);
+        if(networkButtons!=null)networkButtons.setVisibility(visibility);
+        refreshReleaseUi();
+        if(header!=null){
+            header.animate().cancel();
+            header.setTranslationX(0);
+            header.setTranslationY(panelCare.position==1?u(125):panelCare.position==2?u(235):0);
+        }
+        if(hidden)root.clearFocus();
+        shade.setBackground(panelCare.dimmed?new android.graphics.drawable.ColorDrawable(0x77000000):homeShade());
+        if(television){
+            if(panelCare.standbyRequested)getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            else getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        }
+        refreshClock();
+        refreshLive();
+    }
+    private void applyIdle(){
+        if(!screen.equals("home")||dockMenu!=null||movingFavorite>=0||!HomeViewport.allowsPanelCare(television))return;
+        boolean wasAmbient=panelCare.ambient,wasDimmed=panelCare.dimmed,wasStandby=panelCare.standbyRequested;
+        int oldPosition=panelCare.position;
+        boolean requestStandby=panelCare.advance(SystemClock.elapsedRealtime()-userAt,idleHide(),prefs.getInt("dim",5),prefs.getInt("sleep",15));
+        if(wasAmbient!=panelCare.ambient){
+            int visibility=panelCare.ambient?View.INVISIBLE:View.VISIBLE;
+            if(dock!=null)dock.setVisibility(visibility);
+            if(quick!=null)quick.setVisibility(visibility);
+            if(networkButtons!=null)networkButtons.setVisibility(visibility);
+            refreshReleaseUi();refreshClock();refreshLive();root.clearFocus();
+        }
+        if(oldPosition!=panelCare.position&&header!=null){
+            header.animate().translationY(panelCare.position==1?u(125):panelCare.position==2?u(235):0).setDuration(500).start();
+        }
+        if(wasDimmed!=panelCare.dimmed)shade.setBackgroundColor(0x77000000);
+        if(!wasStandby&&requestStandby){
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            String tv=prefs.getString("tv_entity","");
+            if(haEnabled()&&ha.isOnline()&&prefs.getBoolean("auto_standby",false)&&tv.startsWith("media_player."))ha.service("media_player","turn_off",tv,null);
+        }
     }
     private void about(){
         ImageView brand=new ImageView(this);brand.setAdjustViewBounds(true);
@@ -1859,7 +1905,7 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
     }
     @Override public void onRelease(ReleaseUpdate.Info next){release=next;refreshReleaseUi();}
     private void refreshReleaseUi(){
-        if(updateChip!=null)updateChip.setVisibility(release!=null&&!ambient?View.VISIBLE:View.GONE);
+        if(updateChip!=null)updateChip.setVisibility(release!=null&&!panelCare.ambient?View.VISIBLE:View.GONE);
         if(remoteStatus!=null)updateText(remoteStatus,(downloading?"Загрузка…":release==null?"Проверить":release.name)+"  ›");
     }
     private void beginPairing(){
