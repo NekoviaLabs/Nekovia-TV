@@ -9,11 +9,11 @@ final class RemoteHttp {
     static String origin(String raw) throws Exception {
         HaClient.endpoint(raw);
         URI uri = new URI(raw.trim());
-        if (!"https".equalsIgnoreCase(uri.getScheme())) throw new IOException("Требуется HTTPS");
+        String scheme=uri.getScheme().toLowerCase(java.util.Locale.ROOT);
         String host=uri.getHost().toLowerCase(java.util.Locale.ROOT);
         int port=uri.getPort();
         if(port==0||port>65535||host.length()>230)throw new IOException("Недопустимый адрес");
-        return "https://"+host+(port>0&&port!=443?":"+port:"");
+        return scheme+"://"+host+(port>0&&port!=("https".equals(scheme)?443:80)?":"+port:"");
     }
 
     static HttpURLConnection open(String origin, String path, String token) throws Exception {

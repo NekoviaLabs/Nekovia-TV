@@ -14,7 +14,7 @@ final class OnlineFeatures {
     final ExecutorService io=Executors.newSingleThreadExecutor();
     final ExecutorService updateIo=Executors.newSingleThreadExecutor();
     private int generation;
-    private String origin="", refresh="", access="";
+    private String origin="", refresh="", access="", client="";
     private long refreshAt, retryAt, checkAt, blockedUntil;
     private boolean refreshing, checking, closed, beta;
     private int channelGeneration;
@@ -24,9 +24,9 @@ final class OnlineFeatures {
     }
     OnlineFeatures(View view){this.view=view;}
 
-    void configure(String origin, String refresh, String manual, Pairing.Credential credential) {
+    void configure(String origin, String refresh, String manual, Pairing.Credential credential,String client) {
         generation++;
-        this.origin=origin;this.refresh=refresh;
+        this.origin=origin;this.refresh=refresh;this.client=credential==null?client:credential.client;
         access=credential==null?manual:credential.access;
         refreshAt=credential==null?0:credential.refreshAt;
         retryAt=0;refreshing=false;
@@ -38,11 +38,11 @@ final class OnlineFeatures {
     void refreshIfDue(){
         long now=SystemClock.elapsedRealtime();
         if(closed||refresh.isEmpty()||refreshing||now<refreshAt||now<retryAt)return;
-        refreshing=true;int g=generation;String server=origin, token=refresh;
+        refreshing=true;int g=generation;String server=origin, token=refresh, clientId=client;
         io.execute(()->{
             Pairing.Credential fresh=null; boolean invalid=false;
-            try {fresh=Pairing.refresh(server,token);}
-            catch(RemoteHttp.Status e){invalid=e.code==400||e.code==401||e.code==403;}
+            try {fresh=Pairing.refresh(server,token,clientId);}
+            catch(RemoteHttp.Status e){invalid=e.code==400||e.code==401;}
             catch(Exception ignored){}
             Pairing.Credential result=fresh;boolean expired=invalid;
             ui.post(()->{
@@ -50,7 +50,7 @@ final class OnlineFeatures {
                 refreshing=false;
                 if(expired){view.onAuthExpired();return;}
                 if(result==null){retryAt=SystemClock.elapsedRealtime()+60000L;return;}
-                refresh=result.refresh;access=result.access;refreshAt=result.refreshAt;
+                refresh=result.refresh;access=result.access;refreshAt=result.refreshAt;client=result.client;
                 view.onCredential(result);
             });
         });

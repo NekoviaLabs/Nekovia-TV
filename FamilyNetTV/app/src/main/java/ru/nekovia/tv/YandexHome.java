@@ -11,48 +11,74 @@ final class YandexHome {
     static final String DOC = "https://yandex.ru/dev/dialogs/smart-home/doc/ru/concepts/platform-protocol";
     private static final String ORIGIN = "https://api.iot.yandex.net";
     static final class Entry {
-        final String id, name, room, kind;
+        final String id,name,room,kind,homeId,homeName,roomId,type,details;
         final Boolean on;
-        Entry(String id, String name, String room, String kind, Boolean on) {
-            this.id=id;this.name=name;this.room=room;this.kind=kind;this.on=on;
+        final List<Action> actions;
+        Entry(String id,String name,String room,String kind,Boolean on,String homeId,String homeName,String roomId,String type,String details,List<Action> actions){
+            this.id=id;this.name=name;this.room=room;this.kind=kind;this.on=on;this.homeId=homeId;this.homeName=homeName;this.roomId=roomId;this.type=type;this.details=details;this.actions=actions;
         }
         String key(){return kind+":"+id;}
     }
+    static final class Action {
+        final String name,type,instance;final Object value;
+        Action(String name,String type,String instance,Object value){this.name=name;this.type=type;this.instance=instance;this.value=value;}
+    }
     static List<Entry> parse(JSONObject doc) {
-        Map<String,String> rooms=new HashMap<>();
-        Map<String,String> homes=new HashMap<>();
-        for(JSONObject home: objects(doc,"households"))homes.put(home.optString("id"),home.optString("name"));
-        for(JSONObject room: objects(doc,"rooms")){
-            String name=room.optString("name"), home=homes.get(room.optString("household_id"));
-            rooms.put(room.optString("id"),home==null||home.isEmpty()?name:home+" · "+name);
-        }
+        Map<String,String> rooms=new HashMap<>(),homes=new HashMap<>(),roomHomes=new HashMap<>();
+        for(JSONObject home:objects(doc,"households"))homes.put(home.optString("id"),home.optString("name"));
+        for(JSONObject room:objects(doc,"rooms")){rooms.put(room.optString("id"),room.optString("name"));roomHomes.put(room.optString("id"),room.optString("household_id"));}
         List<Entry> entries=new ArrayList<>();
-        for(JSONObject dev: objects(doc,"devices")){
-            String type=dev.optString("type"), id=dev.optString("id"), name=dev.optString("name");
-            if(!safeId(id)||name.isEmpty()||type.isEmpty())continue;
-            Boolean on=null;
-            // Commands only for supported categories. Locks, doors and security devices stay read-only.
-            boolean allowed=type.equals("devices.types.light")||type.equals("devices.types.switch")||
-                type.equals("devices.types.socket")||type.equals("devices.types.thermostat.ac")||
-                type.equals("devices.types.humidifier")||type.equals("devices.types.fan");
-            if(allowed&&!dev.optString("state").equalsIgnoreCase("offline")){
-                for(JSONObject capability:objects(dev,"capabilities")){
-                    JSONObject state=capability.optJSONObject("state");
-                    if(capability.optString("type").equals("devices.capabilities.on_off")&&state!=null
-                        &&state.optString("instance").equals("on")&&state.opt("value") instanceof Boolean)
-                        on=(Boolean)state.opt("value");
+        for(JSONObject dev:objects(doc,"devices")){
+            String type=dev.optString("type"),id=dev.optString("id"),name=dev.optString("name");
+            if(!safeId(id)||name.isEmpty()||!supportedType(type))continue;
+            String roomId=RoomCatalog.value(dev,"room"),homeId=RoomCatalog.value(dev,"household_id");
+            if(homeId.isEmpty())homeId=roomHomes.getOrDefault(roomId,"");
+            String room=rooms.getOrDefault(roomId,"Без комнаты");
+            Boolean on=null;ArrayList<Action> actions=new ArrayList<>();ArrayList<String> details=new ArrayList<>();
+            boolean readOnly=type.startsWith("devices.types.sensor"),available=!dev.optString("state").equalsIgnoreCase("offline");
+            for(JSONObject capability:objects(dev,"capabilities")){
+                String cap=capability.optString("type");JSONObject state=capability.optJSONObject("state"),param=capability.optJSONObject("parameters");
+                if(state==null)continue;if(param==null)param=new JSONObject();String instance=state.optString("instance");Object value=state.opt("value");
+                if(cap.endsWith(".on_off")&&instance.equals("on")&&value instanceof Boolean&&!readOnly&&available){
+                    on=(Boolean)value;actions.add(new Action(on?"Выключить":"Включить",cap,instance,!on));
+                }else if(cap.endsWith(".range")&&value instanceof Number&&Arrays.asList("temperature","brightness","open","humidity").contains(instance)){
+                    double n=((Number)value).doubleValue();details.add(instanceName(instance)+" "+String.format(Locale.ROOT,"%.1f",n));
+                    JSONObject range=param.optJSONObject("range");
+                    if(!readOnly&&available&&range!=null){
+                        double min=range.optDouble("min",Double.NaN),max=range.optDouble("max",Double.NaN),step=range.optDouble("precision",1);
+                        if(Double.isFinite(min)&&Double.isFinite(max)&&Double.isFinite(step)&&step>0&&max>=min){
+                            double change=instance.equals("open")||instance.equals("brightness")?Math.max(step,10):step;
+                            for(double next:new double[]{Math.max(min,n-change),Math.min(max,n+change)})if(Math.abs(next-n)>0.0001)
+                                actions.add(new Action(instanceName(instance)+" "+String.format(Locale.ROOT,"%.1f",next),cap,instance,next));
+                            if(instance.equals("open")){actions.add(new Action("Закрыть",cap,instance,min));actions.add(new Action("Открыть",cap,instance,max));}
+                        }
+                    }
+                }else if(cap.endsWith(".mode")&&value instanceof String&&Arrays.asList("thermostat","fan_speed","heat").contains(instance)){
+                    details.add(instanceName(instance)+": "+value);
+                    if(!readOnly&&available)for(JSONObject mode:objects(param,"modes")){String v=mode.optString("value");if(!v.isEmpty()&&!v.equals(value))actions.add(new Action(instanceName(instance)+": "+v,cap,instance,v));}
                 }
             }
-            String room=rooms.get(dev.optString("room"));
-            if(room==null)room=homes.get(dev.optString("household_id"));
-            entries.add(new Entry(id,name,room==null?"Без комнаты":room,"device",on));
+            for(JSONObject property:objects(dev,"properties")){
+                JSONObject state=property.optJSONObject("state"),param=property.optJSONObject("parameters");if(state==null)continue;
+                String instance=state.optString("instance");if(Arrays.asList("temperature","humidity","illumination","co2_level","power","motion","open","water_leak","smoke").contains(instance)){
+                    Object value=state.opt("value");if(value!=null&&value!=JSONObject.NULL)details.add(instanceName(instance)+": "+value+(param==null?"":" "+param.optString("unit","").replace("unit.","")));
+                }
+            }
+            if(readOnly&&details.isEmpty())continue;
+            String status=available?String.join(" · ",details):"Недоступно";
+            entries.add(new Entry(id,name,room,"device",on,homeId,homes.getOrDefault(homeId,""),roomId,type,status,actions));
         }
-        for(JSONObject scene:objects(doc,"scenarios"))
-            if(safeId(scene.optString("id"))&&!scene.optString("name").isEmpty())
-                entries.add(new Entry(scene.optString("id"),scene.optString("name"),"Сценарии","scene",null));
-        entries.sort(Comparator.comparing((Entry e)->e.room).thenComparing(e->e.name));
+        for(JSONObject scene:objects(doc,"scenarios"))if(safeId(scene.optString("id"))&&!scene.optString("name").isEmpty()){
+            String homeId=RoomCatalog.value(scene,"household_id");
+            entries.add(new Entry(scene.optString("id"),scene.optString("name"),"Сценарии","scene",null,homeId,homes.getOrDefault(homeId,""),"","scene","",Collections.emptyList()));
+        }
+        entries.sort(Comparator.comparing((Entry e)->e.homeName).thenComparing(e->e.room).thenComparing(e->e.name));
         return Collections.unmodifiableList(entries);
     }
+    static boolean supportedType(String type){
+        return Arrays.asList("devices.types.light","devices.types.switch","devices.types.socket","devices.types.thermostat.ac","devices.types.thermostat","devices.types.humidifier","devices.types.fan","devices.types.openable.curtain").contains(type)||type.startsWith("devices.types.sensor")||type.startsWith("devices.types.light.")||type.startsWith("devices.types.switch.")||type.startsWith("devices.types.openable.curtain.");
+    }
+    static String instanceName(String i){switch(i){case "temperature":return "Температура";case "humidity":return "Влажность";case "brightness":return "Яркость";case "open":return "Открытие";case "thermostat":return "Режим";case "fan_speed":return "Скорость";case "illumination":return "Освещённость";case "co2_level":return "CO₂";default:return i;}}
     private static boolean safeId(String id){return id.matches("[a-zA-Z0-9_-]{1,128}");}
     private static List<JSONObject> objects(JSONObject from,String list){
         List<JSONObject> rows=new ArrayList<>(); JSONArray arr=from.optJSONArray(list);
@@ -61,12 +87,13 @@ final class YandexHome {
     }
     static boolean plausibleToken(String token){return token.matches("[A-Za-z0-9._~+/-]{16,2048}={0,2}");}
     static List<Entry> load(String token) throws Exception {return parse(request(token,"/v1.0/user/info",null));}
-    static void send(String token,Entry e) throws Exception {
+    static void send(String token,Entry e) throws Exception {send(token,e,null);}
+    static void send(String token,Entry e,Action chosen) throws Exception {
         if(!safeId(e.id))throw new IOException();
         if(e.kind.equals("scene")){request(token,"/v1.0/scenarios/"+e.id+"/actions","");return;}
-        if(e.on==null)throw new IOException();
-        JSONObject cap=new JSONObject().put("type","devices.capabilities.on_off")
-            .put("state",new JSONObject().put("instance","on").put("value",!e.on));
+        if(chosen==null||!e.actions.contains(chosen))throw new IOException();
+        JSONObject cap=new JSONObject().put("type",chosen.type)
+            .put("state",new JSONObject().put("instance",chosen.instance).put("value",chosen.value));
         JSONObject dev=new JSONObject().put("id",e.id).put("actions",new JSONArray().put(cap));
         JSONObject result=request(token,"/v1.0/devices/actions",new JSONObject().put("devices",new JSONArray().put(dev)).toString());
         List<JSONObject> devices=objects(result,"devices");

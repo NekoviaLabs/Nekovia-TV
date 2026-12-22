@@ -24,6 +24,10 @@ final class HaClient {
     private final ExecutorService http=Executors.newSingleThreadExecutor();
     private final Listener listener;
     final Map<String,JSONObject> states=new LinkedHashMap<>();
+    final Set<String> hiddenEntities=new HashSet<>();
+    private int registryId=-1,areaRegistryId=-1,deviceRegistryId=-1;
+    private JSONArray registryRows,areaRows,deviceRows;
+    private RoomsResult roomRequest;
     private final AtomicInteger nextId=new AtomicInteger(1);
     private final Map<Integer,Result> pending=new HashMap<>();
     private final Set<String> changed=new HashSet<>(), duringSnapshot=new HashSet<>();
@@ -31,6 +35,7 @@ final class HaClient {
     private String base="",token="";
     private boolean foreground,online,badAuth,queued,wsAuth,wsReady,subscribed,restBusy,restReady;
     private int retry=2, allId=-1, subId=-1, generation;
+    int catalogRevision;
     private final Runnable reconnect=()->connect(), poll=()->pollRest(), refresh=()->requestSnapshot();
     private final Runnable deliver;
     HaClient(Listener listener){this.listener=listener;deliver=()->{queued=false;Set<String> copy=new HashSet<>(changed);changed.clear();this.listener.onStates(copy);};}
@@ -42,14 +47,14 @@ final class HaClient {
     }
     private static boolean isPrivateHost(String h){if(h.toLowerCase(Locale.ROOT).endsWith(".local"))return true;if(!h.matches("[0-9.]+"))return false;String[] parts=h.split("\\.");if(parts.length!=4)return false;try{int[] p=new int[4];for(int i=0;i<4;i++){p[i]=Integer.parseInt(parts[i]);if(p[i]<0||p[i]>255)return false;}return p[0]==10||(p[0]==192&&p[1]==168)||(p[0]==172&&p[1]>=16&&p[1]<=31);}catch(Exception e){return false;}}
     boolean isOnline(){return online;}
-    void configure(String base,String token){boolean different=!this.base.equals(base)||!this.token.equals(token);this.base=base;this.token=token;if(different){badAuth=false;retry=2;reset();states.clear();if(foreground)connect();}}
+    void configure(String base,String token){boolean different=!this.base.equals(base)||!this.token.equals(token);this.base=base;this.token=token;if(different){catalogRevision++;badAuth=false;retry=2;reset();states.clear();hiddenEntities.clear();if(foreground)connect();}}
     void resume(){foreground=true;if(!badAuth)connect();else listener.onConnection("Токен отклонён",false);}
     void pause(){foreground=false;reset();}
     void destroy(){pause();http.shutdownNow();}
     void reconnectNow(){badAuth=false;retry=2;reset();if(foreground)connect();}
     void refreshStates(){if(wsReady||wsAuth){ui.removeCallbacks(refresh);ui.post(refresh);}else if(foreground&&!badAuth){ui.removeCallbacks(poll);ui.post(poll);if(socket==null)connect();}}
     private void reset(){generation++;ui.removeCallbacks(reconnect);ui.removeCallbacks(poll);ui.removeCallbacks(refresh);ui.removeCallbacks(deliver);queued=false;changed.clear();restBusy=false;restReady=false;online=false;closeWs();listener.onConnection("Нет соединения",false);}
-    private void closeWs(){WebSocketClient old=socket;socket=null;wsAuth=false;wsReady=false;subscribed=false;allId=-1;subId=-1;duringSnapshot.clear();List<Result> callbacks=new ArrayList<>(pending.values());pending.clear();if(old!=null)old.close();for(Result cb:callbacks)cb.done(false,"Соединение прервано; результат неизвестен");}
+    private void closeWs(){WebSocketClient old=socket;socket=null;wsAuth=false;wsReady=false;subscribed=false;finishRegistry(false);allId=-1;subId=-1;duringSnapshot.clear();List<Result> callbacks=new ArrayList<>(pending.values());pending.clear();if(old!=null)old.close();for(Result cb:callbacks)cb.done(false,"Соединение прервано; результат неизвестен");}
     private void connect(){
         if(!foreground||badAuth||socket!=null)return;
         if(token.isEmpty()){listener.onConnection("Настройте токен HAOS",false);return;}
@@ -81,6 +86,10 @@ final class HaClient {
             else if(type.equals("auth_ok")){wsAuth=true;subId=nextId.getAndIncrement();if(!send(command("subscribe_events",subId).put("event_type","state_changed"))){lost();return;}requestSnapshot();}
             else if(type.equals("result")){int id=m.optInt("id");boolean ok=m.optBoolean("success");
                 if(id==allId){allId=-1;JSONArray arr=m.optJSONArray("result");if(!ok||arr==null){lost();return;}updateSnapshot(arr,duringSnapshot);duringSnapshot.clear();markWsReady();}
+                else if(id==registryId||id==areaRegistryId||id==deviceRegistryId){
+                    JSONArray rows=m.optJSONArray("result");if(!ok||rows==null){finishRegistry(false);}
+                    else{if(id==registryId){registryRows=rows;registryId=-1;}else if(id==areaRegistryId){areaRows=rows;areaRegistryId=-1;}else{deviceRows=rows;deviceRegistryId=-1;}if(registryRows!=null&&areaRows!=null&&deviceRows!=null)finishRegistry(true);}
+                }
                 else if(id==subId){if(!ok){lost();return;}subscribed=true;markWsReady();}
                 else{Result cb=pending.remove(id);if(cb!=null)cb.done(ok,ok?"Команда принята":"HAOS отклонил команду");}}
             else if(type.equals("event")&&m.optInt("id")==subId){JSONObject event=m.optJSONObject("event"),data=event==null?null:event.optJSONObject("data");if(data!=null){String eid=data.optString("entity_id");if(eid.isEmpty())return;JSONObject state=data.optJSONObject("new_state");if(allId!=-1)duringSnapshot.add(eid);if(state==null)states.remove(eid);else states.put(eid,state);changed.add(eid);queue();}}
@@ -109,6 +118,39 @@ final class HaClient {
             else if(restReady){JSONObject payload=data==null?new JSONObject():new JSONObject(data.toString());if(entity!=null&&!entity.isEmpty())payload.put("entity_id",entity);final int g=generation;String b=base,t=token;http.execute(()->{int code=0;try{code=request(b,t,"/api/services/"+domain+"/"+service,payload).code;}catch(Exception ignored){}final int response=code;ui.post(()->{if(g!=generation){cb.done(false,"Соединение изменилось");return;}boolean ok=response>=200&&response<300;cb.done(ok,ok?"Команда принята":"HTTP: "+(response==0?"нет ответа":response));if(response==401||response==403)authFailed();else if(ok)refreshStates();});});}
             else cb.done(false,"HAOS недоступен");
         }catch(Exception e){cb.done(false,"Не удалось сформировать команду");}
+    }
+    interface RoomsResult {void done(Map<String,String> rooms,Map<String,String> assignments);}
+    // Prefer registries on WebSocket; HTTP template fallback may require administrator access.
+    // Called on demand, never for every state_changed event. Do not write anything to HA.
+    private void finishRegistry(boolean success){
+        RoomsResult cb=roomRequest;roomRequest=null;registryId=areaRegistryId=deviceRegistryId=-1;
+        RoomCatalog catalog=success?RoomCatalog.fromRegistries(areaRows,deviceRows,registryRows):null;
+        registryRows=areaRows=deviceRows=null;
+        if(catalog!=null){hiddenEntities.clear();hiddenEntities.addAll(catalog.hidden);}
+        if(cb!=null)cb.done(catalog==null?null:catalog.rooms,catalog==null?null:catalog.assignments);
+    }
+    void fetchRooms(RoomsResult cb){
+        if(wsReady){
+            if(roomRequest!=null)return;
+            roomRequest=cb;
+            try{
+                registryId=nextId.getAndIncrement();areaRegistryId=nextId.getAndIncrement();deviceRegistryId=nextId.getAndIncrement();
+                if(!send(command("config/entity_registry/list",registryId))||!send(command("config/area_registry/list",areaRegistryId))||!send(command("config/device_registry/list",deviceRegistryId))){finishRegistry(false);return;}
+                ui.postDelayed(()->{if(roomRequest==cb)finishRegistry(false);},8000L);return;
+            }catch(Exception e){finishRegistry(false);return;}
+        }
+        if(!online||token.isEmpty())return;
+        final int g=generation;final String b=base,t=token;
+        http.execute(()->{
+            Map<String,String> rooms=null,assignments=null;
+            try{
+                String template="{% set ns = namespace(rows=[]) %}{% for a in areas() %}{% set ns.rows = ns.rows + [{'id':a,'name':area_name(a),'entities':area_entities(a)}] %}{% endfor %}{{ ns.rows | to_json }}";
+                HttpResult r=request(b,t,"/api/template",new JSONObject().put("template",template));
+                if(r.code==200){RoomCatalog catalog=RoomCatalog.parse(new JSONArray(r.body));rooms=catalog.rooms;assignments=catalog.assignments;}
+            }catch(Exception ignored){}
+            final Map<String,String> names=rooms,ids=assignments;
+            ui.post(()->{if(g==generation)cb.done(names,ids);else cb.done(null,null);});
+        });
     }
     JSONObject state(String entity){return states.get(entity);}
     String value(String entity){JSONObject s=state(entity);return s==null?"":s.optString("state");}
