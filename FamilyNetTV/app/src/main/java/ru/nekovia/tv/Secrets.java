@@ -33,6 +33,17 @@ final class Secrets {
             return new String(cipher.doFinal(Base64.decode(parts[1], Base64.NO_WRAP)), java.nio.charset.StandardCharsets.UTF_8);
         } catch (Exception e) { return ""; }
     }
+    static boolean commitHa(SharedPreferences.Editor editor, String credential) {
+        try {
+            if(credential.isEmpty())editor.remove(HaCredentials.ENTRY);
+            else {
+                Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");cipher.init(Cipher.ENCRYPT_MODE,key());
+                byte[] encrypted=cipher.doFinal(credential.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                editor.putString(HaCredentials.ENTRY,Base64.encodeToString(cipher.getIV(),Base64.NO_WRAP)+":"+Base64.encodeToString(encrypted,Base64.NO_WRAP));
+            }
+            return editor.remove("token_encrypted").remove("ha_refresh_encrypted").commit();
+        }catch(Exception e){return false;}
+    }
     static boolean write(SharedPreferences prefs, String token) { return write(prefs, "token_encrypted", token); }
     static boolean write(SharedPreferences prefs, String entry, String token) {
         if (token.isEmpty()) { prefs.edit().remove(entry).apply(); return true; }

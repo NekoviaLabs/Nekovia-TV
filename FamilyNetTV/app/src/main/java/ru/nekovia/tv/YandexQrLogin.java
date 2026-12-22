@@ -49,8 +49,29 @@ final class YandexQrLogin {
 
     static final class Credential {
         final String accessToken;
-        final long expiresInSeconds;
-        private Credential(String accessToken,long expiresInSeconds){this.accessToken=accessToken;this.expiresInSeconds=expiresInSeconds;}
+        final long expiresInSeconds,expiresAtMs;
+        private Credential(String accessToken,long expiresInSeconds,long issuedAtMs){
+            this.accessToken=accessToken;this.expiresInSeconds=expiresInSeconds;
+            this.expiresAtMs=Math.addExact(issuedAtMs,Math.multiplyExact(expiresInSeconds,1000L));
+        }
+        // Encrypt this complete record using Secrets rather than saving expiry separately.
+        String stored(){try{return new JSONObject().put("version",1).put("access_token",accessToken).put("expires_at_ms",expiresAtMs).toString();}catch(Exception e){throw new IllegalStateException("Cannot serialize OAuth credential");}}
+    }
+    static final class Stored {
+        final String token;final long expiresAtMs;
+        private Stored(String token,long expiresAtMs){this.token=token;this.expiresAtMs=expiresAtMs;}
+        boolean expired(long nowMs){return expiresAtMs>0&&nowMs>=expiresAtMs;}
+        // Old installations and manually entered tokens have unknown expiry, never assume expired.
+        static Stored decode(String raw){
+            if(raw==null||raw.isEmpty())return new Stored("",0);
+            if(raw.matches("[A-Za-z0-9._~+/-]{16,2048}={0,2}"))return new Stored(raw,0);
+            try{
+                JSONObject obj=new JSONObject(raw);String token=obj.optString("access_token","");
+                long expiry=obj.optLong("expires_at_ms",0);
+                if(obj.optInt("version")==1&&token.matches("[A-Za-z0-9._~+/-]{16,2048}={0,2}")&&expiry>0)return new Stored(token,expiry);
+            }catch(Exception ignored){}
+            return new Stored("",0);
+        }
     }
     static final class Failure extends Exception {
         final String userMessage;
@@ -150,6 +171,7 @@ final class YandexQrLogin {
             if(!granted.contains("iot:view")||!granted.contains("iot:control"))
                 throw new Failure("Для «Дома с Алисой» разрешите просмотр и управление устройствами.");
         }
-        return new Credential(token,expiry);
+        try{return new Credential(token,expiry,System.currentTimeMillis());}
+        catch(ArithmeticException e){throw new Failure("Служба входа Яндекса вернула неожиданный срок действия токена.");}
     }
 }

@@ -59,6 +59,13 @@ public final class YandexQrLoginTest {
         fails(()->YandexQrLogin.parse(400,"{\"error\":\"invalid_grant\"}"),"истёк");
         fails(()->YandexQrLogin.parse(200,VALID.replace("1800","0")),"токен");
         fails(()->YandexQrLogin.parse(200,VALID.substring(0,VALID.length()-1)+",\"scope\":\"iot:view\"}"),"управление");
-        System.out.println("Yandex OAuth screen code contract passed");
+        YandexQrLogin.Stored stored=YandexQrLogin.Stored.decode(cred.stored());
+        check(stored.token.equals(TEST_TOKEN)&&stored.expiresAtMs==cred.expiresAtMs);
+        check(!stored.expired(cred.expiresAtMs-1)&&stored.expired(cred.expiresAtMs));
+        YandexQrLogin.Stored legacy=YandexQrLogin.Stored.decode(TEST_TOKEN);
+        check(legacy.token.equals(TEST_TOKEN)&&!legacy.expired(Long.MAX_VALUE));
+        check(YandexQrLogin.Stored.decode("{\"version\":1,\"access_token\":\"bad\"}").token.isEmpty());
+        fails(()->YandexQrLogin.parse(200,VALID.replace("1800","9223372036854775807")),"срок действия");
+        System.out.println("Yandex OAuth screen code and persisted expiry contract passed");
     }
 }

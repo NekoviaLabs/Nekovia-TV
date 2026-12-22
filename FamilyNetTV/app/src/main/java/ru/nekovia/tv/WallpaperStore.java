@@ -30,8 +30,7 @@ final class WallpaperStore {
     WallpaperStore(Context context){this.context=context.getApplicationContext();cache=new File(context.getCacheDir(),"fntv-wallpapers-v1");}
     void forceRefresh(){manifestNext=0;}
     static String base(String haUrl) throws Exception {
-        HaClient.endpoint(haUrl); // same local HTTP / HTTPS origin policy as the HA connection
-        return haUrl.trim().replaceAll("/+$","")+"/local/familynet-tv/wallpapers/";
+        return HaOrigin.wire(haUrl)+"/local/familynet-tv/wallpapers/";
     }
     private static String digest(byte[] raw) throws Exception{
         byte[] h=MessageDigest.getInstance("SHA-256").digest(raw);StringBuilder b=new StringBuilder(64);
@@ -42,7 +41,7 @@ final class WallpaperStore {
         byte[] buf=new byte[8192];int n;while((n=in.read(buf))!=-1){if(out.size()+n>max)throw new IOException("Too large");out.write(buf,0,n);}return out.toByteArray();
     }
     private static byte[] download(String url,int max)throws Exception {
-        HttpURLConnection c=(HttpURLConnection)new URL(url).openConnection();
+        HttpURLConnection c=(HttpURLConnection)new URL(url).openConnection(java.net.Proxy.NO_PROXY);
         c.setConnectTimeout(3500);c.setReadTimeout(3500);c.setInstanceFollowRedirects(false);c.setUseCaches(false);
         try{
             if(c.getResponseCode()!=200)throw new IOException("HTTP "+c.getResponseCode());
@@ -88,10 +87,10 @@ final class WallpaperStore {
             try{save(f,data);}catch(IOException ignored){}
         }catch(Exception ignored){}
     }
-    private Bitmap decode(byte[] data){
+    private Bitmap decode(byte[] data,int targetWidth,int targetHeight){
         BitmapFactory.Options bounds=new BitmapFactory.Options();bounds.inJustDecodeBounds=true;BitmapFactory.decodeByteArray(data,0,data.length,bounds);
         if(bounds.outWidth<=0||bounds.outHeight<=0||bounds.outWidth>4096||bounds.outHeight>2304||!"image/webp".equals(bounds.outMimeType))return null;
-        BitmapFactory.Options opts=new BitmapFactory.Options();opts.inPreferredConfig=Bitmap.Config.RGB_565;opts.inSampleSize=bounds.outWidth>1920?2:1;
+        BitmapFactory.Options opts=new BitmapFactory.Options();opts.inPreferredConfig=Bitmap.Config.RGB_565;opts.inSampleSize=LauncherTiming.sampleSize(bounds.outWidth,bounds.outHeight,targetWidth,targetHeight);
         return BitmapFactory.decodeByteArray(data,0,data.length,opts);
     }
     private void prune(File keep) {
@@ -127,7 +126,7 @@ final class WallpaperStore {
         c.drawRect(0,0,128,72,p);
         return new Result(b,id,"Встроенные");
     }
-    Result load(String haUrl,boolean remote,String season,String weather,String period,String displayed,boolean network){
+    Result load(String haUrl,boolean remote,String season,String weather,String period,String displayed,boolean network,int targetWidth,int targetHeight){
         String fallback=WallpaperPolicy.fallback(weather,period);
         if(!remote)return bundled(fallback,displayed);
         try{
@@ -141,14 +140,14 @@ final class WallpaperStore {
                 try{
                     byte[] data=loadFile(f,IMAGE_MAX);
                     if(data.length!=a.bytes||!digest(data).equals(a.hash))throw new IOException("Bad cached image");
-                    Bitmap b=decode(data);if(b==null)throw new IOException("Invalid cached image");
+                    Bitmap b=decode(data,targetWidth,targetHeight);if(b==null)throw new IOException("Invalid cached image");
                     f.setLastModified(System.currentTimeMillis());return new Result(b,id,"Из кеша");
                 }catch(Exception ignored){f.delete();}
                 if(!network||attempts++>=1)continue; // one download per request; fallback can still come from cache
                 try{
                     byte[] data=download(base+a.path,IMAGE_MAX);
                     if(data.length!=a.bytes||!digest(data).equals(a.hash))throw new IOException("Image checksum");
-                    Bitmap b=decode(data);if(b==null)throw new IOException("Invalid image");
+                    Bitmap b=decode(data,targetWidth,targetHeight);if(b==null)throw new IOException("Invalid image");
                     try{save(f,data);prune(f);}catch(IOException ignored){}
                     return new Result(b,id,"С сервера");
                 }catch(Exception ignored){}

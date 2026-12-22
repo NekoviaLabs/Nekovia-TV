@@ -73,22 +73,19 @@ final class LocalWallpaper {
         if(b.outWidth<=0||b.outHeight<=0||b.outWidth>7680||b.outHeight>4320
             ||(!"image/webp".equals(mime)&&(webp||(!"image/png".equals(mime)&&!"image/jpeg".equals(mime)))))
             throw new IOException("Invalid image format or dimensions");
-        BitmapFactory.Options opt=sample(b.outWidth,b.outHeight,false);
+        BitmapFactory.Options opt=sample(b.outWidth,b.outHeight,1280,720);
         Bitmap probe=BitmapFactory.decodeByteArray(data,0,data.length,opt);
         if(probe==null)throw new IOException("Image cannot be decoded");
         probe.recycle();
         try(FileOutputStream file=new FileOutputStream(dst)){file.write(data);}
     }
 
-    private static BitmapFactory.Options sample(int width,int height,boolean hd){
-        BitmapFactory.Options opt=new BitmapFactory.Options();opt.inPreferredConfig=Bitmap.Config.RGB_565;opt.inSampleSize=1;
-        int target=hd?1920:1280;
-        while(width/opt.inSampleSize>target*2||height/opt.inSampleSize>target*2
-            ||(long)(width/opt.inSampleSize)*(height/opt.inSampleSize)>(hd?2250000:1100000))opt.inSampleSize*=2;
+    private static BitmapFactory.Options sample(int width,int height,int targetWidth,int targetHeight){
+        BitmapFactory.Options opt=new BitmapFactory.Options();opt.inPreferredConfig=Bitmap.Config.RGB_565;opt.inSampleSize=LauncherTiming.sampleSize(width,height,targetWidth,targetHeight);
         return opt;
     }
 
-    WallpaperStore.Result load(String token,String season,int hour,long halfHour,String displayed,boolean hd)throws IOException {
+    WallpaperStore.Result load(String token,String season,int hour,long halfHour,String displayed,int targetWidth,int targetHeight)throws IOException {
         if(!ready(token))return null;
         File dir=folder(token);
         List<String> names=new ArrayList<>();
@@ -103,7 +100,7 @@ final class LocalWallpaper {
         BitmapFactory.Options bounds=new BitmapFactory.Options();bounds.inJustDecodeBounds=true;
         BitmapFactory.decodeFile(file.getAbsolutePath(),bounds);
         if(bounds.outWidth<=0||bounds.outHeight<=0)return null;
-        Bitmap bitmap=BitmapFactory.decodeFile(file.getAbsolutePath(),sample(bounds.outWidth,bounds.outHeight,hd));
+        Bitmap bitmap=BitmapFactory.decodeFile(file.getAbsolutePath(),sample(bounds.outWidth,bounds.outHeight,targetWidth,targetHeight));
         return bitmap==null?null:new WallpaperStore.Result(bitmap,id,"Свои обои · офлайн");
     }
 

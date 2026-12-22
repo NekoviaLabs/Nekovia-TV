@@ -28,9 +28,9 @@ jobs:
           mkdir -p /tmp/fntv-tests
           j="${ANDROID_HOME}/platforms/android-35/android.jar"
           javac -encoding UTF-8 -cp "$j" -d /tmp/fntv-tests \
-            FamilyNetTV/app/src/main/java/ru/nekovia/tv/{HomeViewport,DockOrder,DockMenuPlacement,WeatherSource,GithubReleasePolicy,WeatherPlaces,OverlayClockPolicy,HaPairCallback,SettingsFocus,WallpaperChoice,WallpaperPolicy}.java \
-            FamilyNetTV/tests/{HomeViewportTest,DockOrderTest,DockMenuPlacementTest,WeatherSourceTest,GithubReleasePolicyTest,WeatherPlacesTest,PrereleaseTest,OverlayClockPolicyTest,HaPairCallbackTest,SettingsFocusTest,WallpaperChoiceTest}.java
-          for test in HomeViewportTest DockOrderTest DockMenuPlacementTest WeatherSourceTest GithubReleasePolicyTest WeatherPlacesTest PrereleaseTest OverlayClockPolicyTest HaPairCallbackTest SettingsFocusTest WallpaperChoiceTest; do
+            FamilyNetTV/app/src/main/java/ru/nekovia/tv/{HomeViewport,DockOrder,DockMenuPlacement,WeatherSource,GithubReleasePolicy,WeatherPlaces,OverlayClockPolicy,HaPairCallback,HaOrigin,SettingsFocus,WallpaperChoice,WallpaperPolicy,LauncherTiming}.java \
+            FamilyNetTV/tests/{HomeViewportTest,DockOrderTest,DockMenuPlacementTest,WeatherSourceTest,GithubReleasePolicyTest,WeatherPlacesTest,PrereleaseTest,OverlayClockPolicyTest,HaPairCallbackTest,HaOriginTest,SettingsFocusTest,WallpaperChoiceTest,LauncherTimingTest}.java
+          for test in HomeViewportTest DockOrderTest DockMenuPlacementTest WeatherSourceTest GithubReleasePolicyTest WeatherPlacesTest PrereleaseTest OverlayClockPolicyTest HaPairCallbackTest HaOriginTest SettingsFocusTest WallpaperChoiceTest LauncherTimingTest; do
             java -cp "/tmp/fntv-tests:$j" "ru.nekovia.tv.$test"
           done
       - name: Test Home Assistant rooms and Yandex capabilities
@@ -39,20 +39,29 @@ jobs:
           curl -fsSL https://repo.maven.apache.org/maven2/org/json/json/20231013/json-20231013.jar -o /tmp/fntv-json.jar
           echo "0f18192df289114e17aa1a0d0a7f8372cc9f5c7e4f7e39adcf8906fe714fa7d3  /tmp/fntv-json.jar" | sha256sum -c -
           javac -encoding UTF-8 -cp /tmp/fntv-json.jar -d /tmp/fntv-tests \
-            FamilyNetTV/app/src/main/java/ru/nekovia/tv/{RoomCatalog,YandexHome,YandexQrLogin}.java \
-            FamilyNetTV/tests/{RoomCatalogTest,YandexQrLoginTest}.java
-          for test in RoomCatalogTest YandexQrLoginTest; do
+            FamilyNetTV/app/src/main/java/ru/nekovia/tv/{RoomCatalog,YandexHome,YandexQrLogin,HaOrigin,HaCredentials,HaStateChange}.java \
+            FamilyNetTV/tests/{RoomCatalogTest,YandexQrLoginTest,HaCredentialsTest,HaStateChangeTest}.java
+          for test in RoomCatalogTest YandexQrLoginTest HaCredentialsTest HaStateChangeTest; do
             java -cp /tmp/fntv-tests:/tmp/fntv-json.jar "ru.nekovia.tv.$test"
           done
+      - name: Test release certificate digest policy
+        run: |
+          mkdir -p /tmp/fntv-signers
+          javac -encoding UTF-8 -d /tmp/fntv-signers FamilyNetTV/app/src/main/java/ru/nekovia/tv/OfficialSigner.java FamilyNetTV/tests/OfficialSignerTest.java
+          java -cp /tmp/fntv-signers ru.nekovia.tv.OfficialSignerTest
+      - name: Compare D8 and optional R8 (static verification)
+        env:
+          OFFICIAL_RELEASE: "1"
+        run: bash FamilyNetTV/tools/test-r8.sh
       - name: Compile unsigned APK
         run: bash FamilyNetTV/tools/build.sh
-  publish-beta1:
+  publish-beta2:
     needs: verify
-    if: github.event_name == 'push' && github.ref == 'refs/heads/release/1.0.0-beta.1'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/release/1.0.0-beta.2'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
-    concurrency: nekovia-tv-release-1-0-0-beta-1
+    concurrency: nekovia-tv-release-1-0-0-beta-2
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-java@v5
@@ -88,10 +97,11 @@ jobs:
           PY
       - name: Build signed Nekovia TV
         env:
+          OFFICIAL_RELEASE: "1"
           KEYSTORE_B64: ${{ secrets.FAMILYNET_TV_KEYSTORE_B64 }}
           SIGNING_PASSWORD: ${{ secrets.FAMILYNET_TV_KEYSTORE_PASSWORD }}
-          VERSION_NAME: "1.0.0-beta.1"
-          VERSION_CODE: "200022"
+          VERSION_NAME: "1.0.0-beta.2"
+          VERSION_CODE: "200023"
         run: |
           set -euo pipefail
           umask 077
@@ -105,7 +115,7 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" > "$RUNNER_TEMP/signers.txt"
           grep -Fx 'Signer #1 certificate SHA-256 digest: 41ebf3742d244e448e8243e923665f8682f223636740c25484accfebe860d640' "$RUNNER_TEMP/signers.txt"
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/apk-meta.txt"
-          grep -F "package: name='ru.nekovia.tv' versionCode='200022' versionName='1.0.0-beta.1'" "$RUNNER_TEMP/apk-meta.txt"
+          grep -F "package: name='ru.nekovia.tv' versionCode='200023' versionName='1.0.0-beta.2'" "$RUNNER_TEMP/apk-meta.txt"
           grep -Fx "sdkVersion:'26'" "$RUNNER_TEMP/apk-meta.txt"
           grep -Fx "targetSdkVersion:'35'" "$RUNNER_TEMP/apk-meta.txt"
           grep -Fx "application-label:'Nekovia TV'" "$RUNNER_TEMP/apk-meta.txt"
@@ -114,18 +124,21 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if gh release view v1.0.0-beta.1 >/dev/null 2>&1; then
+          if gh release view v1.0.0-beta.2 >/dev/null 2>&1; then
             echo "Release already exists; refusing to replace it"; exit 1
           fi
           cat > "$RUNNER_TEMP/notes.txt" <<'NOTES'
-          - Новая линейка Nekovia TV 1.0.0, предварительная версия.
-          - QR-подключение к Home Assistant и поиск сервера без установки компонента HAOS.
-          - Автоматический и ручной режим комнат для HAOS и Умного дома Яндекса.
-          - Настраиваемые часы поверх приложений (выключены по умолчанию).
-          - Убраны синхронизация настроек, тесты паузы/звука и статус HAOS из «Все приложения».
-          - Android 8.0+, целевой API 35, прежний пакет ru.nekovia.tv и release-подпись.
-          - Требуется проверка QR, управления и часов на телевизоре.
+          - Исправлены обработка авторизации HAOS, привязка учётных данных к адресу, QR-сессия, обнаружение, локальный HTTP и повторное подключение. После перехода с прежней версии может понадобиться один повторный вход HAOS; настройки сохранены.
+          - УДЯ: сохранение срока OAuth, понятное сообщение при истечении, строгая проверка подтверждения команд.
+          - Оптимизированы таймеры, события сети, точечное обновление интерфейса и загрузка обоев; разобраны фоновые операции. Функции, исходная графика и встроенное обновление APK сохранены.
+          - Добавлены политика конфиденциальности и дополнительная проверка SHA-256 официального сертификата. Сборка GitHub Actions из исходников, без изменения APK после подписи.
+          - Android 8.0+, целевой API 35, пакет ru.nekovia.tv, прежняя release-подпись. R8 проверен отдельно, в этой бете сохранена D8 сборка.
+          - Реальные показатели быстродействия, подключение, обновление и Play Protect необходимо проверить на телевизоре.
 
-          Nekovia-TV-Version-Code: 200022
+          Nekovia-TV-Version-Code: 200023
           NOTES
-          gh release create v1.0.0-beta.1 FamilyNetTV/build/Nekovia-TV.apk --target "$GITHUB_SHA" --prerelease --latest=false --title "Nekovia TV 1.0.0-beta.1" --notes-file "$RUNNER_TEMP/notes.txt"
+          # Keep the digest of the final, signed APK (not the unsigned intermediate).
+          (cd FamilyNetTV/build && sha256sum Nekovia-TV.apk) > "$RUNNER_TEMP/Nekovia-TV.apk.sha256"
+          apk_hash="$(cut -d ' ' -f1 "$RUNNER_TEMP/Nekovia-TV.apk.sha256")"
+          printf '\nSHA-256 (Nekovia-TV.apk): %s\n' "$apk_hash" >> "$RUNNER_TEMP/notes.txt"
+          gh release create v1.0.0-beta.2 FamilyNetTV/build/Nekovia-TV.apk "$RUNNER_TEMP/Nekovia-TV.apk.sha256" --target "$GITHUB_SHA" --prerelease --latest=false --title "Nekovia TV 1.0.0-beta.2" --notes-file "$RUNNER_TEMP/notes.txt"

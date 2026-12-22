@@ -107,13 +107,13 @@ final class WallpaperPack {
         }
         if(!found.equals(files))throw new IOException("Incomplete wallpapers");
     }
-    WallpaperStore.Result load(String key,String displayed,boolean fullHd){
+    WallpaperStore.Result load(String key,String displayed,int targetWidth,int targetHeight){
         String name=key+".webp";
         if(!files.contains(name))return null;
         File f=new File(folder,name);if(!f.isFile())return null;
         String id=slug+":"+key;
         if(id.equals(displayed))return new WallpaperStore.Result(null,id,title+" · офлайн");
-        BitmapFactory.Options opt=new BitmapFactory.Options();opt.inSampleSize=width>1920?(fullHd?2:4):1;opt.inPreferredConfig=Bitmap.Config.RGB_565;
+        BitmapFactory.Options opt=new BitmapFactory.Options();opt.inSampleSize=LauncherTiming.sampleSize(width,height,targetWidth,targetHeight);opt.inPreferredConfig=Bitmap.Config.RGB_565;
         Bitmap image=BitmapFactory.decodeFile(f.getAbsolutePath(),opt);
         return image==null?null:new WallpaperStore.Result(image,id,title+" · офлайн");
     }

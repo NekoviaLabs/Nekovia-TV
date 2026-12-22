@@ -18,6 +18,15 @@ fetch https://repo.maven.apache.org/maven2/com/google/zxing/core/3.5.3/core-3.5.
 "$BUILD_TOOLS/aapt2" link -I "$ANDROID_JAR" --manifest app/src/main/AndroidManifest.xml --java "$OUT/gen" \
     --min-sdk-version 26 --target-sdk-version 35 --version-code "$VERSION_CODE" --version-name "$VERSION_NAME" \
     -o "$OUT/resources.apk" "$OUT/res.zip"
+# Only official builds opt into the additional SHA-256 signer pin. Public
+# source builds can use their own key and still compare the installed signer set.
+case "${OFFICIAL_RELEASE:-0}" in
+  0) SIGNER_PIN="" ;;
+  1) SIGNER_PIN="41ebf3742d244e448e8243e923665f8682f223636740c25484accfebe860d640" ;;
+  *) echo 'OFFICIAL_RELEASE must be 0 or 1'; exit 1 ;;
+esac
+mkdir -p "$OUT/gen/ru/nekovia/tv"
+printf 'package ru.nekovia.tv; final class OfficialBuild { static final String SIGNER_PIN = "%s"; }\n' "$SIGNER_PIN" > "$OUT/gen/ru/nekovia/tv/OfficialBuild.java"
 find app/src/main/java "$OUT/gen" -name '*.java' -print > "$OUT/sources.txt"
 CP="deps/Java-WebSocket.jar:deps/slf4j-api.jar:deps/zxing.jar"
 if command -v javac >/dev/null 2>&1;then
@@ -26,9 +35,21 @@ elif [[ -n "${ECJ_JAR:-}" && -f "$ECJ_JAR" ]];then
   java -jar "$ECJ_JAR" -1.8 -encoding UTF-8 -bootclasspath "$ANDROID_JAR:$BUILD_TOOLS/core-lambda-stubs.jar" -classpath "$CP" -d "$OUT/classes" @"$OUT/sources.txt"
 else echo 'Need JDK javac or ECJ_JAR';exit 1;fi
 (cd "$OUT/classes"; find . -name '*.class' -print > "$OUT/classes.txt")
-# D8 accepts a zip archive of .class files.
+# Both D8 and R8 accept a zip archive of .class files. Recreate it so deleted classes cannot survive a rebuild.
+rm -f "$OUT/compiled.jar"
 (cd "$OUT/classes"; zip -q -r "$OUT/compiled.jar" .)
-"$BUILD_TOOLS/d8" --min-api 26 --lib "$ANDROID_JAR" --output "$OUT/dex" "$OUT/compiled.jar" deps/Java-WebSocket.jar deps/slf4j-api.jar deps/zxing.jar
+case "${DEX_COMPILER:-d8}" in
+  d8) "$BUILD_TOOLS/d8" --min-api 26 --lib "$ANDROID_JAR" --output "$OUT/dex" "$OUT/compiled.jar" deps/Java-WebSocket.jar deps/slf4j-api.jar deps/zxing.jar ;;
+  r8)
+    # SDK Build-Tools ships the R8 entry point in lib/d8.jar. No other dependency
+    # or unverified compiler is needed. Leave aapt2-linked resources untouched.
+    java -cp "$BUILD_TOOLS/lib/d8.jar" com.android.tools.r8.R8 --release \
+      --min-api 26 --lib "$ANDROID_JAR" --pg-conf tools/r8-keep.pro \
+      --pg-map-output "$OUT/r8-mapping.txt" --output "$OUT/dex" \
+      "$OUT/compiled.jar" deps/Java-WebSocket.jar deps/slf4j-api.jar deps/zxing.jar
+    ;;
+  *) echo 'DEX_COMPILER must be d8 or r8'; exit 1 ;;
+esac
 cp "$OUT/resources.apk" "$OUT/unaligned.apk"
 (cd "$OUT/dex"; zip -q -0 "$OUT/unaligned.apk" classes*.dex)
 "$BUILD_TOOLS/zipalign" -f -p 4 "$OUT/unaligned.apk" "$OUT/unsigned.apk"

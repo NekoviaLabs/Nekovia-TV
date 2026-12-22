@@ -8,19 +8,22 @@ final class OnlineFeatures {
         void onCredential(Pairing.Credential credential);
         void onRelease(ReleaseUpdate.Info release);
         void onAuthExpired();
+        default void onOnlineScheduleChanged(){}
     }
     private final View view;
     private final Handler ui=new Handler(Looper.getMainLooper());
     final ExecutorService io=Executors.newSingleThreadExecutor();
     final ExecutorService updateIo=Executors.newSingleThreadExecutor();
+    final ExecutorService downloadIo=Executors.newSingleThreadExecutor();
     private int generation;
     private String origin="", refresh="", access="", client="";
-    private long refreshAt, retryAt, checkAt, blockedUntil;
+    private long refreshAt, retryAt, checkAt, blockedUntil, lastRefreshSuccess;
+    private int refreshFailures;
     private boolean refreshing, checking, closed, beta;
     private int channelGeneration;
     void setBeta(boolean value){
         if(value==beta)return;
-        beta=value;channelGeneration++;checkAt=0;checking=false;view.onRelease(null);
+        beta=value;channelGeneration++;checkAt=0;checking=false;view.onRelease(null);view.onOnlineScheduleChanged();
     }
     OnlineFeatures(View view){this.view=view;}
 
@@ -29,16 +32,22 @@ final class OnlineFeatures {
         this.origin=origin;this.refresh=refresh;this.client=credential==null?client:credential.client;
         access=credential==null?manual:credential.access;
         refreshAt=credential==null?0:credential.refreshAt;
-        retryAt=0;refreshing=false;
+        retryAt=0;refreshing=false;refreshFailures=0;lastRefreshSuccess=credential==null?0:SystemClock.elapsedRealtime();view.onOnlineScheduleChanged();
     }
     String access(){return access;}
     String origin(){return origin;}
     boolean paired(){return !refresh.isEmpty();}
-    void unauthorized(){if(paired()&&!refreshing){refreshAt=0;retryAt=0;refreshIfDue();}}
+    long nextRefreshDue(){return closed||refresh.isEmpty()||refreshing?Long.MAX_VALUE:Math.max(refreshAt,retryAt);}
+    void unauthorized(){
+        if(!paired()||refreshing)return;
+        long now=SystemClock.elapsedRealtime();
+        if(lastRefreshSuccess>0&&now-lastRefreshSuccess<10000L){view.onAuthExpired();return;}
+        refreshAt=0;refreshIfDue();
+    }
     void refreshIfDue(){
         long now=SystemClock.elapsedRealtime();
         if(closed||refresh.isEmpty()||refreshing||now<refreshAt||now<retryAt)return;
-        refreshing=true;int g=generation;String server=origin, token=refresh, clientId=client;
+        refreshing=true;view.onOnlineScheduleChanged();int g=generation;String server=origin, token=refresh, clientId=client;
         io.execute(()->{
             Pairing.Credential fresh=null; boolean invalid=false;
             try {fresh=Pairing.refresh(server,token,clientId);}
@@ -48,13 +57,14 @@ final class OnlineFeatures {
             ui.post(()->{
                 if(closed||g!=generation)return;
                 refreshing=false;
-                if(expired){view.onAuthExpired();return;}
-                if(result==null){retryAt=SystemClock.elapsedRealtime()+60000L;return;}
-                refresh=result.refresh;access=result.access;refreshAt=result.refreshAt;client=result.client;
-                view.onCredential(result);
+                if(expired){view.onAuthExpired();view.onOnlineScheduleChanged();return;}
+                if(result==null){retryAt=SystemClock.elapsedRealtime()+Math.min(900000L,60000L*(1L<<Math.min(4,refreshFailures++)));view.onOnlineScheduleChanged();return;}
+                refresh=result.refresh;access=result.access;refreshAt=result.refreshAt;client=result.client;refreshFailures=0;retryAt=0;lastRefreshSuccess=SystemClock.elapsedRealtime();
+                view.onCredential(result);view.onOnlineScheduleChanged();
             });
         });
     }
+    long nextCheckDue(){return closed||checking?Long.MAX_VALUE:Math.max(checkAt,blockedUntil);}
     void check(long installed,boolean force,java.util.function.Consumer<String> message){
         long now=SystemClock.elapsedRealtime();
         if(closed||checking||(!force&&now<checkAt))return;
@@ -84,9 +94,10 @@ final class OnlineFeatures {
                 else if(!publish)checkAt=SystemClock.elapsedRealtime()+300000L;
                 if(publish)view.onRelease(result);
                 if(force)message.accept(reply);
+                view.onOnlineScheduleChanged();
             });
         });
     }
 
-    void close(){closed=true;generation++;io.shutdownNow();updateIo.shutdownNow();}
+    void close(){closed=true;generation++;io.shutdownNow();updateIo.shutdownNow();downloadIo.shutdownNow();}
 }

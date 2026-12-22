@@ -13,12 +13,15 @@ final class HaPairCallback implements AutoCloseable {
     private final ServerSocket server;
     private final String origin;
     final String client, link, verifier=random(), state=random();
-    private final long deadline=System.nanoTime()+300_000_000_000L;
+    private final long deadline;
+    private long requestDeadline;
     private volatile boolean closed;
     private volatile Socket active;
     private String code;
     private boolean consumed;
-    HaPairCallback(String origin, InetAddress bind) throws Exception {
+    HaPairCallback(String origin, InetAddress bind) throws Exception {this(origin,bind,300_000L);}
+    HaPairCallback(String origin, InetAddress bind,long millis) throws Exception {
+        deadline=System.nanoTime()+millis*1_000_000L;
         if(!bind.isSiteLocalAddress() && !bind.isLoopbackAddress()) throw new IOException("Local address required");
         this.origin=origin;
         server=new ServerSocket(0,4,bind);server.setSoTimeout(1000);
@@ -51,7 +54,11 @@ final class HaPairCallback implements AutoCloseable {
     private void serve(){
         try{
             while(!closed&&System.nanoTime()<deadline){
-                try(Socket peer=server.accept()){active=peer;peer.setSoTimeout(3000);handle(peer);}
+                try(Socket peer=server.accept()){
+                    active=peer;requestDeadline=Math.min(deadline,System.nanoTime()+5_000_000_000L);
+                    peer.setSoTimeout(1000);
+                    try{handle(peer);}catch(IllegalArgumentException|IOException malformed){if(!closed)try{reply(peer,400,null,"Invalid request");}catch(IOException ignored){}}
+                }
                 catch(IOException ignored){if(closed)break;}
                 catch(Exception ignored){}
                 finally{active=null;}
@@ -60,7 +67,7 @@ final class HaPairCallback implements AutoCloseable {
     }
     private String line(InputStream in,int[] left)throws IOException {
         ByteArrayOutputStream bytes=new ByteArrayOutputStream();
-        while(left[0]-->0){
+        while(left[0]-->0&&System.nanoTime()<requestDeadline){
             int b=in.read();if(b==-1)return null;if(b==10)return new String(bytes.toByteArray(),StandardCharsets.US_ASCII).replace("\r","");
             bytes.write(b);
         }
@@ -68,9 +75,10 @@ final class HaPairCallback implements AutoCloseable {
     }
     private void handle(Socket peer)throws Exception{
         InputStream in=new BufferedInputStream(peer.getInputStream());int[] left={16384};
-        String request=line(in,left);if(request==null)return;
+        String request=line(in,left);if(request==null){reply(peer,400,null,"Invalid request");return;}
         String[] parts=request.split(" ",-1);if(parts.length!=3||!"GET".equals(parts[0])||!parts[1].startsWith("/")||parts[1].startsWith("//")){reply(peer,400,null,"Invalid request");return;}
         String host=null,l;while((l=line(in,left))!=null&&!l.isEmpty()){if(l.toLowerCase(Locale.ROOT).startsWith("host:")){if(host!=null){reply(peer,400,null,"Invalid request");return;}host=l.substring(5).trim();}}
+        if(l==null){reply(peer,400,null,"Invalid request");return;}
         if(!URI.create(client).getRawAuthority().equals(host)||closed||System.nanoTime()>=deadline){reply(peer,403,null,"Session expired");return;}
         URI target=URI.create(parts[1]);
         if("/".equals(target.getPath())){reply(peer,200,null,"Nekovia TV");return;}
@@ -84,12 +92,12 @@ final class HaPairCallback implements AutoCloseable {
         }
         String supplied=params.get("state"),accepted=params.get("code");
         if(supplied==null||!MessageDigest.isEqual(state.getBytes(StandardCharsets.US_ASCII),supplied.getBytes(StandardCharsets.UTF_8))||accepted==null||accepted.isEmpty()||accepted.length()>4096||consumed){reply(peer,403,null,"Invalid or expired code");return;}
-        synchronized(this){if(closed||consumed)return;consumed=true;code=accepted;}
+        synchronized(this){if(closed||consumed||System.nanoTime()>=deadline)return;consumed=true;code=accepted;}
         reply(peer,200,null,"Код принят. Проверьте результат на телевизоре.");
         // The authorization code is exchanged by the TV with HA, not exposed to the phone.
         close();
     }
-    synchronized String takeCode(){String out=code;code=null;return out;}
+    synchronized String takeCode(){String out=System.nanoTime()<deadline?code:null;code=null;return out;}
     private void reply(Socket peer,int status,String redirect,String message)throws IOException{
         byte[] body=("<!doctype html><meta charset=utf-8><title>Nekovia TV</title><p>"+message+"</p>").getBytes(StandardCharsets.UTF_8);
         String head="HTTP/1.1 "+status+" Response\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: "+body.length+"\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'; frame-ancestors 'none'\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n"+(redirect==null?"":"Location: "+redirect+"\r\n")+"\r\n";

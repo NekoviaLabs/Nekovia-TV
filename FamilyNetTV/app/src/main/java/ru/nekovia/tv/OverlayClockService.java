@@ -27,6 +27,8 @@ public final class OverlayClockService extends Service {
     private SharedPreferences prefs;
     private WindowManager windows;
     private TextView clock;
+    private final SimpleDateFormat format=new SimpleDateFormat("HH:mm",Locale.getDefault());
+    private String previousText="";
     private boolean registered;
     private boolean notificationStarted;
     private final Runnable minute=this::update;
@@ -134,7 +136,8 @@ public final class OverlayClockService extends Service {
                     InputManager manager=(InputManager)getSystemService(INPUT_SERVICE);
                     if(manager!=null)p.alpha=Math.min(p.alpha,manager.getMaximumObscuringOpacityForTouch());
                 }
-                text.setText(new SimpleDateFormat("HH:mm",Locale.getDefault()).format(new Date()));
+                format.setTimeZone(java.util.TimeZone.getDefault());
+                previousText=format.format(new Date());text.setText(previousText);
                 windows.addView(text,p);
                 clock=text;
                 startFailed=false;
@@ -147,7 +150,8 @@ public final class OverlayClockService extends Service {
         if(clock==null)return;
         if(!Settings.canDrawOverlays(this)||!enabled()||!launcherHidden){hide();stopSelf();return;}
         long now=System.currentTimeMillis();
-        clock.setText(new SimpleDateFormat("HH:mm",Locale.getDefault()).format(new Date(now)));
+        format.setTimeZone(java.util.TimeZone.getDefault());String current=format.format(new Date(now));
+        if(!current.equals(previousText)){previousText=current;clock.setText(current);}
         handler.postDelayed(minute,OverlayClockPolicy.untilNextMinute(now));
     }
     private void hide(){

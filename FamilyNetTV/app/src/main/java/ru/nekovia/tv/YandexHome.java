@@ -75,6 +75,12 @@ final class YandexHome {
         entries.sort(Comparator.comparing((Entry e)->e.homeName).thenComparing(e->e.room).thenComparing(e->e.name));
         return Collections.unmodifiableList(entries);
     }
+    static Set<String> inventoryIdentity(List<Entry> entries){
+        Set<String> result=new HashSet<>();
+        for(Entry entry:entries){result.add(entry.key());if(!entry.homeId.isEmpty())result.add("household:"+entry.homeId);}
+        return result;
+    }
+    static boolean disjointInventories(Set<String> old,Set<String> next){return !old.isEmpty()&&!next.isEmpty()&&Collections.disjoint(old,next);}
     static boolean supportedType(String type){
         return Arrays.asList("devices.types.light","devices.types.switch","devices.types.socket","devices.types.thermostat.ac","devices.types.thermostat","devices.types.humidifier","devices.types.fan","devices.types.openable.curtain").contains(type)||type.startsWith("devices.types.sensor")||type.startsWith("devices.types.light.")||type.startsWith("devices.types.switch.")||type.startsWith("devices.types.openable.curtain.");
     }
@@ -96,13 +102,33 @@ final class YandexHome {
             .put("state",new JSONObject().put("instance",chosen.instance).put("value",chosen.value));
         JSONObject dev=new JSONObject().put("id",e.id).put("actions",new JSONArray().put(cap));
         JSONObject result=request(token,"/v1.0/devices/actions",new JSONObject().put("devices",new JSONArray().put(dev)).toString());
-        List<JSONObject> devices=objects(result,"devices");
-        if(devices.isEmpty())throw new IOException();
-        List<JSONObject> caps=objects(devices.get(0),"capabilities");
-        JSONObject state=caps.isEmpty()?null:caps.get(0).optJSONObject("state");
-        JSONObject action=state==null?null:state.optJSONObject("action_result");
-        if(action==null||!action.optString("status").equals("DONE"))throw new IOException();
+        verifyActionResult(result,e.id,chosen.type,chosen.instance);
     }
+    private static boolean errorField(JSONObject value,String name){return value.has(name)&&!value.isNull(name)&&!value.optString(name,"").isEmpty();}
+    private static boolean reportedError(JSONObject value){
+        if(errorField(value,"error_code")||errorField(value,"error_message")||errorField(value,"error")||"ERROR".equalsIgnoreCase(value.optString("status")))return true;
+        if(!value.has("action_result")||value.isNull("action_result"))return false;
+        JSONObject action=value.optJSONObject("action_result");
+        return action==null||!"DONE".equals(action.optString("status"))||errorField(action,"error_code")||errorField(action,"error_message")||errorField(action,"error");
+    }
+    // Requests contain exactly one device and one capability. Reject missing or ambiguous
+    // acknowledgements, unexpected IDs, duplicate matches and reported errors at any level.
+    static void verifyActionResult(JSONObject result,String deviceId,String capabilityType,String instance)throws IOException{
+        if(result==null||!"ok".equals(result.optString("status"))||reportedError(result))throw new IOException();
+        JSONArray devices=result.optJSONArray("devices");
+        if(devices==null||devices.length()!=1)throw new IOException();
+        JSONObject device=devices.optJSONObject(0);
+        if(device==null||!deviceId.equals(device.optString("id"))||reportedError(device))throw new IOException();
+        JSONArray caps=device.optJSONArray("capabilities");
+        if(caps==null||caps.length()!=1)throw new IOException();
+        JSONObject cap=caps.optJSONObject(0);
+        if(cap==null||!capabilityType.equals(cap.optString("type"))||reportedError(cap))throw new IOException();
+        JSONObject state=cap.optJSONObject("state");
+        if(state==null||!instance.equals(state.optString("instance"))||reportedError(state))throw new IOException();
+        JSONObject action=state.optJSONObject("action_result");
+        if(action==null||!"DONE".equals(action.optString("status"))||reportedError(action))throw new IOException();
+    }
+    static final class AuthFailure extends SecurityException {private static final long serialVersionUID=1L;final int status;AuthFailure(int status){this.status=status;}}
     static JSONObject request(String token,String path,String body) throws Exception {
         if(!plausibleToken(token))throw new IOException();
         HttpURLConnection c=(HttpURLConnection)new URL(ORIGIN+path).openConnection();
@@ -115,7 +141,7 @@ final class YandexHome {
                 try(OutputStream out=c.getOutputStream()){out.write(bytes);}
             }
             int code=c.getResponseCode();
-            if(code==401||code==403)throw new SecurityException();
+            if(code==401||code==403)throw new AuthFailure(code);
             if(code<200||code>=300)throw new IOException();
             try(InputStream in=c.getInputStream();ByteArrayOutputStream bytes=new ByteArrayOutputStream()){
                 byte[] buf=new byte[4096];int n;

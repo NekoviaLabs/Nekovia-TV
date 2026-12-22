@@ -7,17 +7,11 @@ import java.nio.charset.StandardCharsets;
 
 final class RemoteHttp {
     static String origin(String raw) throws Exception {
-        HaClient.endpoint(raw);
-        URI uri = new URI(raw.trim());
-        String scheme=uri.getScheme().toLowerCase(java.util.Locale.ROOT);
-        String host=uri.getHost().toLowerCase(java.util.Locale.ROOT);
-        int port=uri.getPort();
-        if(port==0||port>65535||host.length()>230)throw new IOException("Недопустимый адрес");
-        return scheme+"://"+host+(port>0&&port!=("https".equals(scheme)?443:80)?":"+port:"");
+        return HaOrigin.normalize(raw);
     }
 
     static HttpURLConnection open(String origin, String path, String token) throws Exception {
-        HttpURLConnection c = (HttpURLConnection) new URL(origin(origin) + path).openConnection();
+        HttpURLConnection c = (HttpURLConnection) new URL(HaOrigin.wire(origin) + path).openConnection(Proxy.NO_PROXY);
         c.setInstanceFollowRedirects(false);
         c.setConnectTimeout(6000);
         c.setReadTimeout(12000);
@@ -32,8 +26,12 @@ final class RemoteHttp {
         Status(int code) { super("HTTP " + code); this.code = code; }
     }
 
+    private static final java.util.concurrent.ScheduledThreadPoolExecutor LIMITS=new java.util.concurrent.ScheduledThreadPoolExecutor(1,r->{Thread t=new Thread(r,"ha-http-deadline");t.setDaemon(true);return t;});
+    static{LIMITS.setRemoveOnCancelPolicy(true);LIMITS.setKeepAliveTime(30,java.util.concurrent.TimeUnit.SECONDS);LIMITS.allowCoreThreadTimeOut(true);}
+    static java.util.concurrent.ScheduledFuture<?> limit(HttpURLConnection c,long ms){return LIMITS.schedule(c::disconnect,ms,java.util.concurrent.TimeUnit.MILLISECONDS);}
     static JSONObject json(String origin, String path, String token, String payload, String contentType) throws Exception {
         HttpURLConnection c = open(origin, path, token);
+        java.util.concurrent.ScheduledFuture<?> limit=limit(c,18000);
         try {
             c.setRequestProperty("Accept", "application/json");
             if (payload != null) {
@@ -54,6 +52,6 @@ final class RemoteHttp {
                 }
                 return new JSONObject(new String(out.toByteArray(), StandardCharsets.UTF_8));
             }
-        } finally { c.disconnect(); }
+        } finally { limit.cancel(false);c.disconnect(); }
     }
 }
