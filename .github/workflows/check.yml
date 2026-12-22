@@ -55,13 +55,13 @@ jobs:
         run: bash FamilyNetTV/tools/test-r8.sh
       - name: Compile unsigned APK
         run: bash FamilyNetTV/tools/build.sh
-  publish-beta2:
+  publish-beta3:
     needs: verify
-    if: github.event_name == 'push' && github.ref == 'refs/heads/release/1.0.0-beta.2'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/release/1.0.0-beta.3'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
-    concurrency: nekovia-tv-release-1-0-0-beta-2
+    concurrency: nekovia-tv-release-1-0-0-beta-3
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-java@v5
@@ -95,13 +95,14 @@ jobs:
                   (root/"drawable-nodpi"/(name+".xml")).unlink()
                   (root/"drawable-nodpi"/(name+".png")).write_bytes(data)
           PY
-      - name: Build signed Nekovia TV
+      - name: Build signed Nekovia TV (R8)
         env:
           OFFICIAL_RELEASE: "1"
+          DEX_COMPILER: "r8"
           KEYSTORE_B64: ${{ secrets.FAMILYNET_TV_KEYSTORE_B64 }}
           SIGNING_PASSWORD: ${{ secrets.FAMILYNET_TV_KEYSTORE_PASSWORD }}
-          VERSION_NAME: "1.0.0-beta.2"
-          VERSION_CODE: "200023"
+          VERSION_NAME: "1.0.0-beta.3"
+          VERSION_CODE: "200024"
         run: |
           set -euo pipefail
           umask 077
@@ -115,7 +116,7 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" > "$RUNNER_TEMP/signers.txt"
           grep -Fx 'Signer #1 certificate SHA-256 digest: 41ebf3742d244e448e8243e923665f8682f223636740c25484accfebe860d640' "$RUNNER_TEMP/signers.txt"
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/apk-meta.txt"
-          grep -F "package: name='ru.nekovia.tv' versionCode='200023' versionName='1.0.0-beta.2'" "$RUNNER_TEMP/apk-meta.txt"
+          grep -F "package: name='ru.nekovia.tv' versionCode='200024' versionName='1.0.0-beta.3'" "$RUNNER_TEMP/apk-meta.txt"
           grep -Fx "sdkVersion:'26'" "$RUNNER_TEMP/apk-meta.txt"
           grep -Fx "targetSdkVersion:'35'" "$RUNNER_TEMP/apk-meta.txt"
           grep -Fx "application-label:'Nekovia TV'" "$RUNNER_TEMP/apk-meta.txt"
@@ -124,21 +125,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if gh release view v1.0.0-beta.2 >/dev/null 2>&1; then
+          if gh release view v1.0.0-beta.3 >/dev/null 2>&1; then
             echo "Release already exists; refusing to replace it"; exit 1
           fi
           cat > "$RUNNER_TEMP/notes.txt" <<'NOTES'
-          - Исправлены обработка авторизации HAOS, привязка учётных данных к адресу, QR-сессия, обнаружение, локальный HTTP и повторное подключение. После перехода с прежней версии может понадобиться один повторный вход HAOS; настройки сохранены.
-          - УДЯ: сохранение срока OAuth, понятное сообщение при истечении, строгая проверка подтверждения команд.
-          - Оптимизированы таймеры, события сети, точечное обновление интерфейса и загрузка обоев; разобраны фоновые операции. Функции, исходная графика и встроенное обновление APK сохранены.
-          - Добавлены политика конфиденциальности и дополнительная проверка SHA-256 официального сертификата. Сборка GitHub Actions из исходников, без изменения APK после подписи.
-          - Android 8.0+, целевой API 35, пакет ru.nekovia.tv, прежняя release-подпись. R8 проверен отдельно, в этой бете сохранена D8 сборка.
-          - Реальные показатели быстродействия, подключение, обновление и Play Protect необходимо проверить на телевизоре.
+          - Экспериментальная сборка с R8: оптимизация и удаление неиспользуемого Java-кода, без обфускации и без сжатия ресурсов.
+          - Единственное изменение относительно 1.0.0-beta.2 — используемый компилятор DEX. Все функции, графика, разрешения, package ID и release-подпись сохранены.
+          - CI сравнивает D8/R8, проверяет совпадение ресурсов, наличие компонентов Android и SHA-256 сертификата.
+          - Проверка производительности, работы функций и Play Protect на реальном телевизоре ещё предстоит. Сравнить с beta.2 на одном устройстве.
 
-          Nekovia-TV-Version-Code: 200023
+          Nekovia-TV-Version-Code: 200024
           NOTES
           # Keep the digest of the final, signed APK (not the unsigned intermediate).
           (cd FamilyNetTV/build && sha256sum Nekovia-TV.apk) > "$RUNNER_TEMP/Nekovia-TV.apk.sha256"
           apk_hash="$(cut -d ' ' -f1 "$RUNNER_TEMP/Nekovia-TV.apk.sha256")"
           printf '\nSHA-256 (Nekovia-TV.apk): %s\n' "$apk_hash" >> "$RUNNER_TEMP/notes.txt"
-          gh release create v1.0.0-beta.2 FamilyNetTV/build/Nekovia-TV.apk "$RUNNER_TEMP/Nekovia-TV.apk.sha256" --target "$GITHUB_SHA" --prerelease --latest=false --title "Nekovia TV 1.0.0-beta.2" --notes-file "$RUNNER_TEMP/notes.txt"
+          gh release create v1.0.0-beta.3 FamilyNetTV/build/Nekovia-TV.apk "$RUNNER_TEMP/Nekovia-TV.apk.sha256" --target "$GITHUB_SHA" --prerelease --latest=false --title "Nekovia TV 1.0.0-beta.3" --notes-file "$RUNNER_TEMP/notes.txt"
