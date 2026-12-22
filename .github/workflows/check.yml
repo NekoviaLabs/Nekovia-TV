@@ -28,9 +28,9 @@ jobs:
           mkdir -p /tmp/fntv-tests
           j="${ANDROID_HOME}/platforms/android-35/android.jar"
           javac -encoding UTF-8 -cp "$j" -d /tmp/fntv-tests \
-            FamilyNetTV/app/src/main/java/ru/nekovia/tv/{HomeViewport,DockOrder,DockMenuPlacement,WeatherSource,GithubReleasePolicy,WeatherPlaces,OverlayClockPolicy,HaPairCallback,HaOrigin,SettingsFocus,SmartHomeFocus,WallpaperChoice,WallpaperPolicy,LauncherTiming}.java \
-            FamilyNetTV/tests/{HomeViewportTest,DockOrderTest,DockMenuPlacementTest,WeatherSourceTest,GithubReleasePolicyTest,WeatherPlacesTest,PrereleaseTest,OverlayClockPolicyTest,HaPairCallbackTest,HaOriginTest,SettingsFocusTest,SmartHomeFocusTest,WallpaperChoiceTest,LauncherTimingTest}.java
-          for test in HomeViewportTest DockOrderTest DockMenuPlacementTest WeatherSourceTest GithubReleasePolicyTest WeatherPlacesTest PrereleaseTest OverlayClockPolicyTest HaPairCallbackTest HaOriginTest SettingsFocusTest SmartHomeFocusTest WallpaperChoiceTest LauncherTimingTest; do
+            FamilyNetTV/app/src/main/java/ru/nekovia/tv/{HomeViewport,DockOrder,DockMenuPlacement,WeatherSource,GithubReleasePolicy,WeatherPlaces,OverlayClockPolicy,OverlayClockLifecycle,HaPairCallback,HaOrigin,SettingsFocus,SmartHomeFocus,WallpaperChoice,WallpaperPolicy,LauncherTiming}.java \
+            FamilyNetTV/tests/{HomeViewportTest,DockOrderTest,DockMenuPlacementTest,WeatherSourceTest,GithubReleasePolicyTest,WeatherPlacesTest,PrereleaseTest,OverlayClockPolicyTest,OverlayClockLifecycleTest,HaPairCallbackTest,HaOriginTest,SettingsFocusTest,SmartHomeFocusTest,WallpaperChoiceTest,LauncherTimingTest}.java
+          for test in HomeViewportTest DockOrderTest DockMenuPlacementTest WeatherSourceTest GithubReleasePolicyTest WeatherPlacesTest PrereleaseTest OverlayClockPolicyTest OverlayClockLifecycleTest HaPairCallbackTest HaOriginTest SettingsFocusTest SmartHomeFocusTest WallpaperChoiceTest LauncherTimingTest; do
             java -cp "/tmp/fntv-tests:$j" "ru.nekovia.tv.$test"
           done
       - name: Test Home Assistant rooms and Yandex capabilities
@@ -55,12 +55,12 @@ jobs:
         run: bash FamilyNetTV/tools/test-r8.sh
       - name: Compile unsigned APK
         run: bash FamilyNetTV/tools/build.sh
-  build-beta4:
+  publish-beta4:
     needs: verify
     if: github.event_name == 'push' && github.ref == 'refs/heads/release/1.0.0-beta.4'
     runs-on: ubuntu-24.04
     permissions:
-      contents: read
+      contents: write
     concurrency: nekovia-tv-release-1-0-0-beta-4
     steps:
       - uses: actions/checkout@v5
@@ -102,7 +102,7 @@ jobs:
           KEYSTORE_B64: ${{ secrets.FAMILYNET_TV_KEYSTORE_B64 }}
           SIGNING_PASSWORD: ${{ secrets.FAMILYNET_TV_KEYSTORE_PASSWORD }}
           VERSION_NAME: "1.0.0-beta.4"
-          VERSION_CODE: "200025"
+          VERSION_CODE: "200026"
         run: |
           set -euo pipefail
           umask 077
@@ -116,7 +116,7 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" > "$RUNNER_TEMP/signers.txt"
           grep -Fx 'Signer #1 certificate SHA-256 digest: 41ebf3742d244e448e8243e923665f8682f223636740c25484accfebe860d640' "$RUNNER_TEMP/signers.txt"
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/apk-meta.txt"
-          grep -F "package: name='ru.nekovia.tv' versionCode='200025' versionName='1.0.0-beta.4'" "$RUNNER_TEMP/apk-meta.txt"
+          grep -F "package: name='ru.nekovia.tv' versionCode='200026' versionName='1.0.0-beta.4'" "$RUNNER_TEMP/apk-meta.txt"
           grep -Fx "sdkVersion:'26'" "$RUNNER_TEMP/apk-meta.txt"
           grep -Fx "targetSdkVersion:'35'" "$RUNNER_TEMP/apk-meta.txt"
           grep -Fx "application-label:'Nekovia TV'" "$RUNNER_TEMP/apk-meta.txt"
@@ -130,3 +130,22 @@ jobs:
             FamilyNetTV/build/Nekovia-TV.apk.sha256
           if-no-files-found: error
           retention-days: 30
+      - name: Publish preliminary release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view v1.0.0-beta.4 >/dev/null 2>&1; then
+            echo "Release already exists; refusing to replace it"; exit 1
+          fi
+          cat > "$RUNNER_TEMP/notes.txt" <<'NOTES'
+          - Мой дом: без экранной кнопки «Назад», начальный фокус первой комнаты, сохранение выбора и прокрутки при обновлении HAOS и Яндекса.
+          - Часы поверх приложений: уменьшенный размер, четыре угла, минимальные отступы.
+          - Исправление аварийного завершения при быстром возвращении на главный экран: запуск foreground-службы больше не отменяется до подтверждения Android.
+          - R8, оригинальная графика и прежний релизный сертификат сохранены. Автоматические тесты пройдены; поведение часов и фокуса на реальном ТВ требует проверки.
+
+          Nekovia-TV-Version-Code: 200026
+          NOTES
+          apk_hash="$(cut -d ' ' -f1 FamilyNetTV/build/Nekovia-TV.apk.sha256)"
+          printf '\nSHA-256 (Nekovia-TV.apk): %s\n' "$apk_hash" >> "$RUNNER_TEMP/notes.txt"
+          gh release create v1.0.0-beta.4 FamilyNetTV/build/Nekovia-TV.apk FamilyNetTV/build/Nekovia-TV.apk.sha256 --target "$GITHUB_SHA" --prerelease --latest=false --title "Nekovia TV 1.0.0-beta.4" --notes-file "$RUNNER_TEMP/notes.txt"

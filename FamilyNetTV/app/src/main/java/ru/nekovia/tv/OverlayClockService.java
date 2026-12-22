@@ -21,7 +21,8 @@ public final class OverlayClockService extends Service {
     private static final int NOTIFICATION_ID=9712;
     // Activity and service both run on the main thread in the same process.
     private static OverlayClockService instance;
-    private static boolean launcherHidden, leavingLauncher;
+    private static boolean launcherHidden;
+    private static final OverlayClockLifecycle lifecycle=new OverlayClockLifecycle();
     private static boolean startFailed;
     private final Handler handler=new Handler(Looper.getMainLooper());
     private SharedPreferences prefs;
@@ -37,22 +38,25 @@ public final class OverlayClockService extends Service {
     };
 
     static void launcherResumed(Context c){
-        launcherHidden=false;leavingLauncher=false;
-        if(instance!=null)instance.hide();
-        c.stopService(new Intent(c,OverlayClockService.class));
+        launcherHidden=false;
+        if(instance!=null){
+            instance.hide();
+            // Do not tear down a startForegroundService request before startForeground().
+            // While enabled, keep the same lightweight service; no clock window or minute tick on HOME.
+            instance.stopIfDisabled();
+        }
     }
 
     /** Request FGS while the Activity is still visible; reveal only once it becomes stopped. */
     static void launcherPausing(Context c){
-        leavingLauncher=true;
-        if(!c.getSharedPreferences("familynet_tv",MODE_PRIVATE).getBoolean(OverlayClockPolicy.ENABLED,false)
-                ||!Settings.canDrawOverlays(c))return;
+        boolean enabled=c.getSharedPreferences("familynet_tv",MODE_PRIVATE).getBoolean(OverlayClockPolicy.ENABLED,false);
+        if(!lifecycle.requestStart(enabled,Settings.canDrawOverlays(c)))return;
         try{
-            c.startForegroundService(new Intent(c,OverlayClockService.class));
-            startFailed=false;
+            if(c.startForegroundService(new Intent(c,OverlayClockService.class))==null){lifecycle.reset();startFailed=true;}
+            else startFailed=false;
         }catch(RuntimeException refused){
             // Some OEMs enforce additional background service limits. Do not circumvent them.
-            startFailed=true;
+            lifecycle.reset();startFailed=true;
         }
     }
 
@@ -70,12 +74,6 @@ public final class OverlayClockService extends Service {
     }
 
     @Override public int onStartCommand(Intent intent,int flags,int startId){
-        if(intent!=null&&STOP.equals(intent.getAction())){
-            prefs.edit().putBoolean(OverlayClockPolicy.ENABLED,false).apply();
-            hide();
-            stopSelf();
-            return START_NOT_STICKY;
-        }
         try{
             if(!notificationStarted){
                 NotificationManager nm=(NotificationManager)getSystemService(NOTIFICATION_SERVICE);
@@ -92,6 +90,12 @@ public final class OverlayClockService extends Service {
                 else startForeground(NOTIFICATION_ID,notification);
                 notificationStarted=true;
             }
+            lifecycle.promoted();
+            if(intent!=null&&STOP.equals(intent.getAction())){
+                prefs.edit().putBoolean(OverlayClockPolicy.ENABLED,false).apply();
+                hide();stopIfDisabled();return START_NOT_STICKY;
+            }
+            if(stopIfDisabled())return START_NOT_STICKY;
             if(!registered){
                 IntentFilter f=new IntentFilter(Intent.ACTION_SCREEN_OFF);f.addAction(Intent.ACTION_SCREEN_ON);f.addAction(Intent.ACTION_USER_PRESENT);
                 f.addAction(Intent.ACTION_TIME_CHANGED);f.addAction(Intent.ACTION_TIMEZONE_CHANGED);
@@ -99,15 +103,22 @@ public final class OverlayClockService extends Service {
                 else registerReceiver(displayChanges,f);
                 registered=true;
             }
-            if(!leavingLauncher){hide();stopSelf();return START_NOT_STICKY;}
             sync();
         }catch(RuntimeException failed){startFailed=true;hide();stopSelf();}
         return START_NOT_STICKY;
     }
 
     private boolean enabled(){return prefs.getBoolean(OverlayClockPolicy.ENABLED,false);}
+    private boolean stopIfDisabled(){
+        if(enabled()&&Settings.canDrawOverlays(this))return false;
+        hide();
+        // Pending start must be acknowledged first; onStartCommand will handle the disable.
+        if(notificationStarted&&lifecycle.mayStop())stopSelf();
+        return true;
+    }
     private void sync(){
-        if(!enabled()||!Settings.canDrawOverlays(this)){hide();stopSelf();return;}
+        if(!notificationStarted)return;
+        if(stopIfDisabled())return;
         PowerManager power=(PowerManager)getSystemService(POWER_SERVICE);
         KeyguardManager keyguard=(KeyguardManager)getSystemService(KEYGUARD_SERVICE);
         if(!OverlayClockPolicy.show(enabled(),true,launcherHidden,power!=null&&power.isInteractive(),
@@ -148,7 +159,8 @@ public final class OverlayClockService extends Service {
     private void update(){
         handler.removeCallbacks(minute);
         if(clock==null)return;
-        if(!Settings.canDrawOverlays(this)||!enabled()||!launcherHidden){hide();stopSelf();return;}
+        if(stopIfDisabled())return;
+        if(!launcherHidden){hide();return;}
         long now=System.currentTimeMillis();
         format.setTimeZone(java.util.TimeZone.getDefault());String current=format.format(new Date(now));
         if(!current.equals(previousText)){previousText=current;clock.setText(current);}
@@ -165,7 +177,7 @@ public final class OverlayClockService extends Service {
         hide();
         if(registered)unregisterReceiver(displayChanges);
         if(notificationStarted)stopForeground(STOP_FOREGROUND_REMOVE);
-        if(instance==this)instance=null;
+        if(instance==this){instance=null;lifecycle.reset();}
         super.onDestroy();
     }
     @Override public IBinder onBind(Intent intent){return null;}
