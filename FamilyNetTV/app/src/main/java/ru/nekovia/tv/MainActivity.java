@@ -102,6 +102,7 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
     private volatile boolean foreground=false;private boolean ambient=false,dimmed=false,standbyRequested=false,firstFetch=true,wallBusy=false;
     private String wallDisplayed="",wallWanted="",wallStatus="Ожидание"; private long wallNext=0,wallHoldUntil=0; private boolean wallStoreRefresh=false;
     private long userAt=SystemClock.elapsedRealtime();private int lastPosition=-1;
+    private final Set<AlertDialog> ownedDialogs=Collections.newSetFromMap(new WeakHashMap<AlertDialog,Boolean>());
     private AlertDialog pairDialog;private Pairing.Session pairSession;private TextView pairStatus,remoteStatus;private View updateChip;private boolean downloading;private ReleaseUpdate.Info release;
     private float scale=1;
     private final Locale ru=new Locale("ru","RU");
@@ -198,6 +199,7 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
     @Override protected void onNewIntent(Intent intent){
         super.onNewIntent(intent);
         if(Intent.ACTION_MAIN.equals(intent.getAction())&&intent.hasCategory(Intent.CATEGORY_HOME)){
+            dismissOwnedDialogs();
             holdCurrentWallpaper();
             movingFavorite=-1;movingOrder=null;
             go("home");
@@ -342,6 +344,77 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
         if(desc!=null){TextView d=label(desc,17,false);d.setGravity(Gravity.CENTER);d.setTag("description");d.setTextColor(0xffc6cfdc);l.addView(d,new LinearLayout.LayoutParams(-1,-2));}
         focus(l,24,action);return l;
     }
+    private int gridColumns(){return television?5:3;}
+    private int bannerHeight(){
+        int width=root.getWidth()>0?root.getWidth():getResources().getDisplayMetrics().widthPixels;
+        int available=width-body.getPaddingLeft()-body.getPaddingRight()-gridColumns()*2*u(6);
+        return Math.max(u(38),Math.round((available/(float)gridColumns()-2*u(5))*9f/16f));
+    }
+    private int bannerTileHeight(boolean details){return bannerHeight()+u(details?84:52);}
+    private GradientDrawable bannerSurface(int color){
+        GradientDrawable bg=new GradientDrawable();bg.setColor(color);bg.setCornerRadius(u(15));return bg;
+    }
+    private TextView bannerText(String title,int min,int max,int height){
+        TextView text=label(title,max,true);text.setGravity(Gravity.CENTER);text.setMaxLines(2);
+        text.setIncludeFontPadding(false);text.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        text.setAutoSizeTextTypeUniformWithConfiguration(u(min),Math.max(u(min)+1,u(max)),1,TypedValue.COMPLEX_UNIT_PX);
+        text.setLayoutParams(new LinearLayout.LayoutParams(-1,u(height)));return text;
+    }
+    private LinearLayout bannerTile(String icon,String title,String desc,Runnable action){
+        LinearLayout l=column();l.setGravity(Gravity.CENTER);l.setPadding(u(5),u(5),u(5),u(5));
+        FrameLayout artwork=new FrameLayout(this);artwork.setBackground(bannerSurface(0xff303c52));artwork.setClipToOutline(true);
+        int h=bannerHeight(),edge=Math.min(u(64),Math.max(u(24),h/2));
+        Icons image=new Icons(this,icon);artwork.addView(image,new FrameLayout.LayoutParams(edge,edge,Gravity.CENTER));
+        l.addView(artwork,new LinearLayout.LayoutParams(-1,h));
+        l.addView(bannerText(title,12,22,42));
+        if(desc!=null){TextView value=bannerText(desc,10,16,30);value.setTag("description");value.setTextColor(0xffc6cfdc);l.addView(value);}
+        focus(l,20,action);l.setContentDescription(title+(desc==null?"":" · "+desc));return l;
+    }
+    private void setAppBanner(LinearLayout card,App app){
+        FrameLayout frame=(FrameLayout)card.getChildAt(0);ImageView target=new ImageView(this);target.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        frame.addView(target,new FrameLayout.LayoutParams(-1,-1));target.setVisibility(View.INVISIBLE);
+        String key="banner:"+app.pkg+":"+app.info.activityInfo.name;
+        Bitmap cached=iconCache.get(key);
+        if(cached!=null){frame.getChildAt(0).setVisibility(View.INVISIBLE);target.setImageBitmap(cached);target.setVisibility(View.VISIBLE);return;}
+        int epoch=renderEpoch,generation=iconGeneration;PackageManager pm=getPackageManager();
+        appIcons.execute(()->{
+            if(epoch!=renderEpoch||generation!=iconGeneration)return;
+            Bitmap bitmap=iconCache.get(key);
+            if(bitmap==null)try{
+                android.graphics.drawable.Drawable art=app.info.activityInfo.loadBanner(pm);
+                if(art==null)art=pm.getApplicationBanner(app.info.activityInfo.applicationInfo);
+                boolean banner=art!=null&&art.getIntrinsicHeight()>0&&art.getIntrinsicWidth()/(float)art.getIntrinsicHeight()>=1.35f;
+                if(!banner)art=app.info.loadIcon(pm);if(art==null)return;
+                int width=320,height=180,limitW=banner?width:112,limitH=banner?height:112;
+                int iw=Math.max(1,art.getIntrinsicWidth()),ih=Math.max(1,art.getIntrinsicHeight());
+                float factor=Math.min(limitW/(float)iw,limitH/(float)ih);
+                int w=Math.max(1,Math.round(iw*factor)),h=Math.max(1,Math.round(ih*factor));
+                bitmap=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888);
+                art.setBounds((width-w)/2,(height-h)/2,(width-w)/2+w,(height-h)/2+h);art.draw(new Canvas(bitmap));
+                synchronized(iconCache){if(generation==iconGeneration)iconCache.put(key,bitmap);}
+            }catch(RuntimeException ignored){return;}
+            Bitmap result=bitmap;ui.post(()->{if(epoch==renderEpoch&&generation==iconGeneration&&!isDestroyed()&&target.isAttachedToWindow()){
+                // Hide the vector placeholder but keep the neutral fallback background.
+                frame.getChildAt(0).setVisibility(View.INVISIBLE);target.setImageBitmap(result);target.setVisibility(View.VISIBLE);
+            }});
+        });
+    }
+    private String roomIcon(String name){
+        String n=name.toLowerCase(ru);
+        if(n.contains("сценар"))return "star";if(n.contains("гостин"))return "sofa";if(n.contains("спаль")||n.contains("детск"))return "bed";
+        if(n.contains("кух"))return "kitchen";if(n.contains("ванн")||n.contains("туал")||n.contains("сануз"))return "bath";return "home";
+    }
+    private void finishBannerRow(LinearLayout list,LinearLayout row,int count,boolean details){
+        final View first=row.getChildAt(0),last=row.getChildAt(count-1);
+        first.setOnKeyListener((v,key,event)->{if(key!=KeyEvent.KEYCODE_DPAD_LEFT&&(first!=last||key!=KeyEvent.KEYCODE_DPAD_RIGHT))return false;if(event.getAction()==KeyEvent.ACTION_DOWN)last.requestFocus();return true;});
+        if(first!=last)last.setOnKeyListener((v,key,event)->{if(key!=KeyEvent.KEYCODE_DPAD_RIGHT)return false;if(event.getAction()==KeyEvent.ACTION_DOWN)first.requestFocus();return true;});
+        for(int p=count;p<gridColumns();p++)addWeight(row,new View(this),bannerTileHeight(details),6);
+        list.addView(row);spacer(list,10);
+    }
+    private void chipBannerStatus(LinearLayout card,String name,String value){
+        TextView label=card.findViewWithTag("description");if(label!=null)updateText(label,value);
+        String description=name+" · "+value;if(!description.contentEquals(card.getContentDescription()==null?"":card.getContentDescription()))card.setContentDescription(description);
+    }
     private LinearLayout chip(String icon,String text,Runnable action){
         LinearLayout l=row();l.setPadding(u(17),u(8),u(17),u(8));Icons i=new Icons(this,icon);l.addView(i,new LinearLayout.LayoutParams(u(28),u(28)));TextView t=label("  "+text,19,true);l.addView(t);focus(l,24,action);return l;
     }
@@ -392,8 +465,8 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
             if(selection.equals("original")&&app!=null)setOriginal(t,app,iconDp);
             TextView title=(TextView)t.getChildAt(1);
             title.setLayoutParams(new LinearLayout.LayoutParams(-1,0,1));
-            title.setTextSize(TypedValue.COMPLEX_UNIT_PX,u(23));
-            int min=u(13), max=Math.max(min+1,u(23));
+            title.setTextSize(TypedValue.COMPLEX_UNIT_PX,u(22));title.setMaxLines(2);title.setIncludeFontPadding(false);
+            int min=u(10), max=Math.max(min+1,u(22));
             title.setAutoSizeTextTypeUniformWithConfiguration(min,max,1,TypedValue.COMPLEX_UNIT_PX);
             title.setEllipsize(android.text.TextUtils.TruncateAt.END);
             if(favorite)t.setOnLongClickListener(v->{if(movingFavorite<0)favoriteMenu(v,index);return true;});
@@ -471,7 +544,14 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
         haRoomKeys=haOrderedRooms();
         if(haRoomKeys.isEmpty()){body.addView(label(haRoomsBusy?"Получаем комнаты…":"Комнаты не найдены",22,false));body.addView(smartView(chip("settings","Обновить комнаты",()->loadHaRooms(true)),"ha:refresh",false));return;}
         ScrollView scroll=new ScrollView(this);smartScroll=scroll;scroll.setFocusable(false);LinearLayout rows=column();scroll.addView(rows);
-        for(int r=0;r<haRoomKeys.size();r+=3){LinearLayout rr=row();for(int j=0;j<3&&r+j<haRoomKeys.size();j++){final int k=r+j;final String key=haRoomKeys.get(k);LinearLayout t=tile("door",roomTitle(key),"Нет данных",()->go("room:"+k),true);TextView d=t.findViewWithTag("description");List<String> dependencies=roomDevices(key);live.add(new LiveBinding(()->dependencies,()->updateText(d,roomSummary(dependencies))));addWeight(rr,smartView(t,"ha-room:"+key,true),u(130),6);}rows.addView(rr);spacer(rows,14);}
+        for(int r=0;r<haRoomKeys.size();r+=gridColumns()){
+            LinearLayout rr=row();int count=0;for(int j=0;j<gridColumns()&&r+j<haRoomKeys.size();j++){
+                final int k=r+j;final String key=haRoomKeys.get(k);String name=roomTitle(key);
+                LinearLayout t=bannerTile(roomIcon(name),name,"Нет данных",()->go("room:"+k));
+                List<String> dependencies=roomDevices(key);live.add(new LiveBinding(()->dependencies,()->chipBannerStatus(t,name,roomSummary(dependencies))));
+                addWeight(rr,smartView(t,"ha-room:"+key,true),bannerTileHeight(true),6);count++;
+            }finishBannerRow(rows,rr,count,true);
+        }
         body.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
     }
     private void loadHaRooms(boolean force){
@@ -499,11 +579,22 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
     private ArrayList<String> allRoomDevices(){LinkedHashSet<String> all=new LinkedHashSet<>();for(String key:haRooms.keySet())all.addAll(roomDevices(key));all.addAll(roomDevices(""));return new ArrayList<>(all);}
     private void renderRoom(int idx){if(yandexEnabled()){renderYandexRoom(idx);return;}if(!haRoomsLoaded){go("house");return;}if(idx<0||idx>=haRoomKeys.size()){go("house");return;}String key=haRoomKeys.get(idx);heading(roomTitle(key));List<String> ids=roomDevices(key);if(ids.isEmpty()){body.addView(label("Нет выбранных устройств",22,false));spacer(body,12);}else listDevices(ids);LinearLayout actions=row();addWeight(actions,smartView(chip("settings","Выбрать устройства",()->chooseHaEntries(key)),"ha:select",false),u(58),5);addWeight(actions,smartView(chip("settings","Порядок устройств",()->chooseOrder("ha_order_devices_"+key,roomDevices(key),ha::name)),"ha:order",false),u(58),5);body.addView(actions);}
     private void renderQuick(String which){heading(which.equals("lights")?"Освещение":"Климат");ArrayList<String> ids=new ArrayList<>();for(String id:allRoomDevices())if(which.equals("lights")?(id.startsWith("light.")||id.startsWith("switch.")):(id.startsWith("climate.")||id.startsWith("fan.")||id.startsWith("humidifier.")))ids.add(id);if(ids.isEmpty())body.addView(label("Нет привязанных устройств. Настройте комнаты.",22,false));else listDevices(ids);}
-    private void listDevices(List<String> ids){ScrollView scroll=new ScrollView(this);smartScroll=scroll;scroll.setFocusable(false);scroll.setFillViewport(false);LinearLayout list=column();scroll.addView(list);for(String id:ids){String icon=id.startsWith("climate.")||id.startsWith("fan.")||id.startsWith("humidifier.")?"temp":id.startsWith("cover.")?"door":"light";
-            LinearLayout rr=row();rr.setPadding(u(18),u(12),u(18),u(12));Icons im=new Icons(this,icon);rr.addView(im,new LinearLayout.LayoutParams(u(42),u(42)));TextView name=label("  "+ha.name(id),23,true);rr.addView(name,new LinearLayout.LayoutParams(0,-2,1));TextView value=label(deviceStatus(id),20,false);rr.addView(value);live.add(new LiveBinding(()->Collections.singleton(id),()->{updateText(name,"  "+ha.name(id));updateText(value,deviceStatus(id));}));focus(rr,18,()->control(id));smartView(rr,"ha-device:"+id,true);rr.setOnLongClickListener(v->{rememberSmartFocus(v);controlAdvanced(id);return true;});LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,u(76));lp.bottomMargin=u(10);list.addView(rr,lp);}
-        body.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));}
+    private void listDevices(List<String> ids){
+        ScrollView scroll=new ScrollView(this);smartScroll=scroll;scroll.setFocusable(false);scroll.setFillViewport(false);
+        LinearLayout list=column();scroll.addView(list);LinearLayout rr=row();int count=0;
+        for(String id:ids){
+            String icon=id.startsWith("climate.")||id.startsWith("fan.")||id.startsWith("humidifier.")||id.startsWith("sensor.")||id.startsWith("binary_sensor.")?"temp":id.startsWith("cover.")?"door":"light";
+            LinearLayout t=bannerTile(icon,ha.name(id),deviceStatus(id),()->control(id));
+            TextView title=(TextView)t.getChildAt(1);
+            live.add(new LiveBinding(()->Collections.singleton(id),()->{updateText(title,ha.name(id));chipBannerStatus(t,ha.name(id),deviceStatus(id));}));
+            smartView(t,"ha-device:"+id,true);t.setOnLongClickListener(v->{rememberSmartFocus(v);controlAdvanced(id);return true;});
+            addWeight(rr,t,bannerTileHeight(true),6);if(++count==gridColumns()){finishBannerRow(list,rr,count,true);rr=row();count=0;}
+        }
+        if(count>0)finishBannerRow(list,rr,count,true);
+        body.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+    }
     private String deviceStatus(String id){String s=ha.value(id);if(!valid(s))return "Недоступно";if(id.startsWith("climate.")){double t=ha.attrs(id).optDouble("temperature",Double.NaN);return (s.equals("off")?"Выкл.":s)+(Double.isNaN(t)?"":" · "+String.format(ru,"%.0f°",t));}
-        if(id.startsWith("sensor."))return s+" "+ha.attrs(id).optString("unit_of_measurement","");if(s.equals("on"))return "Включено";if(s.equals("off"))return "Выключено";if(s.equals("open"))return "Открыто";if(s.equals("closed"))return "Закрыто";return s;}
+        if(id.startsWith("sensor."))return s+" "+ha.attrs(id).optString("unit_of_measurement","");if(id.startsWith("light.")&&s.equals("on")&&LightControls.haBrightness(ha.attrs(id))&&!ha.attrs(id).isNull("brightness")&&ha.attrs(id).has("brightness"))return "Включено · "+LightControls.brightnessPercent(ha.attrs(id))+"%";if(s.equals("on"))return "Включено";if(s.equals("off"))return "Выключено";if(s.equals("open"))return "Открыто";if(s.equals("closed"))return "Закрыто";return s;}
     private void control(String id){if(!ha.isOnline()||!valid(ha.value(id))){toast("Устройство недоступно");return;}String domain=id.split("\\.")[0];
         if(domain.equals("light")||domain.equals("switch")||domain.equals("fan")||domain.equals("humidifier"))ha.service(domain,ha.value(id).equals("on")?"turn_off":"turn_on",id,null);
         else if(!domain.equals("sensor")&&!domain.equals("binary_sensor"))controlAdvanced(id);}
@@ -512,8 +603,80 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
         if(domain.equals("cover")){launcherDialog().setTitle(ha.name(id)).setItems(new String[]{"Открыть","Закрыть","Остановить"},(d,w)->ha.service(domain,new String[]{"open_cover","close_cover","stop_cover"}[w],id,null)).show();return;}
         if(domain.equals("climate")){JSONObject attr=ha.attrs(id);ArrayList<String> opts=new ArrayList<>();ArrayList<Runnable> actions=new ArrayList<>();JSONArray modes=attr.optJSONArray("hvac_modes");if(modes!=null)for(int i=0;i<modes.length();i++){String mode=modes.optString(i);opts.add("Режим: "+mode);actions.add(()->ha.service("climate","set_hvac_mode",id,json("hvac_mode",mode)));}
             double now=attr.optDouble("temperature",Double.NaN),min=attr.optDouble("min_temp",16),max=attr.optDouble("max_temp",30),step=attr.optDouble("target_temp_step",1);if(!Double.isNaN(now)&&step>0){for(int n=-1;n<=1;n+=2){double next=now+step*n;if(next>=min&&next<=max){opts.add(String.format(ru,"Температура %.1f°",next));actions.add(()->ha.service("climate","set_temperature",id,json("temperature",next)));}}}if(opts.isEmpty()){toast("Устройство не предоставляет регулировку");return;}launcherDialog().setTitle(ha.name(id)).setItems(opts.toArray(new String[0]),(d,w)->actions.get(w).run()).show();return;}
-        if(domain.equals("light")){int features=ha.attrs(id).optInt("brightness",-1);ArrayList<String> names=new ArrayList<>(Arrays.asList("Включить","Выключить"));if(features>=0||ha.attrs(id).has("supported_color_modes"))for(int i:new int[]{25,50,75,100})names.add("Яркость "+i+"%");launcherDialog().setTitle(ha.name(id)).setItems(names.toArray(new String[0]),(d,w)->{if(w==0||w==1)ha.service("light",w==0?"turn_on":"turn_off",id,null);else ha.service("light","turn_on",id,json("brightness_pct",(w-1)*25));}).show();return;}
+        if(domain.equals("light")){showHaLightMenu(id);return;}
         launcherDialog().setTitle(ha.name(id)).setItems(new String[]{"Включить","Выключить"},(d,w)->ha.service(domain,w==0?"turn_on":"turn_off",id,null)).show();
+    }
+    private void showActions(String title,List<String> names,List<Runnable> actions){
+        if(names.isEmpty()){toast("Устройство не предоставляет управление");return;}
+        launcherDialog().setTitle(title).setItems(names.toArray(new String[0]),(dialog,index)->actions.get(index).run()).setNegativeButton("Закрыть",null).show();
+    }
+    private void showHaLightMenu(String id){
+        JSONObject attrs=ha.attrs(id);ArrayList<String> names=new ArrayList<>();ArrayList<Runnable> actions=new ArrayList<>();
+        names.add("Включить");actions.add(()->ha.service("light","turn_on",id,null));
+        names.add("Выключить");actions.add(()->ha.service("light","turn_off",id,null));
+        int brightness=LightControls.brightnessPercent(attrs);
+        if(LightControls.haBrightness(attrs)){
+            names.add("Яркость · "+brightness+"%");actions.add(()->levelPicker("Яркость · "+ha.name(id),1,100,1,brightness,"%",value->ha.service("light","turn_on",id,json("brightness_pct",Math.round(value)))));
+        }
+        if(LightControls.haColor(attrs)){
+            JSONArray hs=attrs.optJSONArray("hs_color");float[] hsv={0,0,brightness/100f};
+            if(hs!=null&&hs.length()>=2){hsv[0]=(float)hs.optDouble(0,0);hsv[1]=(float)(hs.optDouble(1,0)/100);}
+            else {JSONArray rgb=attrs.optJSONArray("rgb_color");if(rgb!=null&&rgb.length()>=3)Color.RGBToHSV(rgb.optInt(0),rgb.optInt(1),rgb.optInt(2),hsv);}
+            names.add("Цвет");actions.add(()->colorPicker(ha.name(id),Math.round(hsv[0]),Math.round(hsv[1]*100),brightness,(h,s,v)->{
+                int rgb=Color.HSVToColor(new float[]{h,s/100f,1f});
+                JSONObject data=json("rgb_color",new JSONArray().put(Color.red(rgb)).put(Color.green(rgb)).put(Color.blue(rgb)));
+                if(LightControls.haBrightness(attrs))try{data.put("brightness_pct",v);}catch(JSONException ignored){}
+                ha.service("light","turn_on",id,data);
+            }));
+        }
+        if(LightControls.haTemperature(attrs)){
+            int min=LightControls.minKelvin(attrs),max=LightControls.maxKelvin(attrs),current=attrs.optInt("color_temp_kelvin",(min+max)/2);
+            names.add("Температура белого · "+current+" K");actions.add(()->levelPicker("Температура белого · "+ha.name(id),min,max,100,current," K",value->ha.service("light","turn_on",id,json("color_temp_kelvin",Math.round(value)))));
+        }
+        JSONArray effects=attrs.optJSONArray("effect_list");if(effects!=null&&effects.length()>0){
+            String[] options=new String[effects.length()];for(int i=0;i<options.length;i++)options[i]=effects.optString(i);
+            names.add("Эффект");actions.add(()->launcherDialog().setTitle("Эффект · "+ha.name(id)).setItems(options,(dialog,index)->ha.service("light","turn_on",id,json("effect",options[index]))).setNegativeButton("Отмена",null).show());
+        }
+        showActions(ha.name(id),names,actions);
+    }
+    private void levelPicker(String title,double min,double max,double step,double current,String unit,java.util.function.DoubleConsumer send){
+        if(!Double.isFinite(min)||!Double.isFinite(max)||!Double.isFinite(step)||max<min||step<=0){toast("Диапазон не поддерживается");return;}
+        if(!Double.isFinite(current))current=(min+max)/2;
+        final double quantum=step*Math.max(1,Math.ceil((max-min)/step/1000));
+        final int steps=Math.max(0,(int)Math.ceil((max-min)/quantum));
+        LinearLayout panel=column();panel.setPadding(u(24),u(12),u(24),u(8));
+        TextView value=label("",25,true);value.setGravity(Gravity.CENTER);panel.addView(value);
+        SeekBar slider=new SeekBar(this);slider.setMax(steps);slider.setKeyProgressIncrement(1);slider.setProgress(Math.max(0,Math.min(steps,(int)Math.round((current-min)/quantum))));slider.setFocusable(true);
+        panel.addView(slider,new LinearLayout.LayoutParams(-1,u(54)));
+        Runnable display=()->value.setText(LightControls.pretty(Math.min(max,min+slider.getProgress()*quantum))+unit);
+        display.run();slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+            public void onProgressChanged(SeekBar s,int progress,boolean user){display.run();}
+            public void onStartTrackingTouch(SeekBar s){} public void onStopTrackingTouch(SeekBar s){}
+        });
+        AlertDialog dialog=launcherDialog().setTitle(title).setView(panel).setNegativeButton("Отмена",null).setPositiveButton("Применить",(dlg,which)->send.accept(Math.min(max,min+slider.getProgress()*quantum))).create();dialog.show();slider.requestFocus();
+    }
+    private interface HsvAction{void send(int hue,int saturation,int brightness);}
+    private SeekBar colorSlider(LinearLayout panel,TextView value,int max,int progress){
+        panel.addView(value);SeekBar slider=new SeekBar(this);slider.setMax(max);slider.setProgress(Math.max(0,Math.min(max,progress)));slider.setKeyProgressIncrement(max>100?5:1);slider.setFocusable(true);panel.addView(slider,new LinearLayout.LayoutParams(-1,u(40)));return slider;
+    }
+    private void colorPicker(String title,int hue,int saturation,int brightness,HsvAction send){
+        LinearLayout panel=column();panel.setPadding(u(20),u(10),u(20),u(6));
+        View preview=new View(this);panel.addView(preview,new LinearLayout.LayoutParams(-1,u(42)));spacer(panel,6);
+        TextView hueLabel=label("",18,true),satLabel=label("",18,true),brightnessLabel=label("",18,true);
+        SeekBar h=colorSlider(panel,hueLabel,359,hue),s=colorSlider(panel,satLabel,100,saturation),v=colorSlider(panel,brightnessLabel,99,brightness-1);
+        Runnable update=()->{int color=Color.HSVToColor(new float[]{h.getProgress(),s.getProgress()/100f,(v.getProgress()+1)/100f});
+            preview.setBackground(bannerSurface(color));hueLabel.setText("Оттенок "+h.getProgress()+"°");satLabel.setText("Насыщенность "+s.getProgress()+"%");brightnessLabel.setText("Яркость "+(v.getProgress()+1)+"%");
+        };
+        SeekBar.OnSeekBarChangeListener listener=new SeekBar.OnSeekBarChangeListener(){public void onProgressChanged(SeekBar x,int p,boolean user){update.run();}public void onStartTrackingTouch(SeekBar x){}public void onStopTrackingTouch(SeekBar x){}};
+        h.setOnSeekBarChangeListener(listener);s.setOnSeekBarChangeListener(listener);v.setOnSeekBarChangeListener(listener);
+        LinearLayout palette=row();int[] hues={0,30,60,120,180,240,285,0};String[] colors={"Красный","Оранжевый","Жёлтый","Зелёный","Бирюзовый","Синий","Фиолетовый","Белый"};
+        for(int i=0;i<hues.length;i++){final int index=i,sat=i==hues.length-1?0:100;int color=Color.HSVToColor(new float[]{hues[i],sat/100f,1f});
+            View swatch=new View(this);swatch.setContentDescription(colors[i]);swatch.setFocusable(true);swatch.setClickable(true);
+            GradientDrawable focused=bannerSurface(color);focused.setStroke(u(3),Color.WHITE);
+            swatch.setBackground(focusBackground(focused,bannerSurface(color)));
+            swatch.setOnClickListener(x->{h.setProgress(hues[index]);s.setProgress(sat);update.run();});addWeight(palette,swatch,u(34),3);
+        }panel.addView(palette);update.run();
+        AlertDialog dialog=launcherDialog().setTitle("Цвет · "+title).setView(panel).setNegativeButton("Отмена",null).setPositiveButton("Применить",(dlg,which)->send.send(h.getProgress(),s.getProgress(),v.getProgress()+1)).create();dialog.show();h.requestFocus();
     }
     private JSONObject json(String key,Object val){try{return new JSONObject().put(key,val);}catch(Exception e){return new JSONObject();}}
     private void confirmLightsOff(){launcherDialog().setTitle("Выключить освещение?").setMessage("Только привязанные светильники и выключатели, отмеченные как освещение.").setNegativeButton("Отмена",null).setPositiveButton("Выключить",(d,w)->{String configured=prefs.getString("scene_off","");if(valid(configured)){runConfigured("off");return;}List<String> lights=new ArrayList<>();for(String id:allRoomDevices())if(id.startsWith("light."))lights.add(id);if(lights.isEmpty()){toast("Настройте сценарий выключения света");return;}for(String id:lights)if(ha.value(id).equals("on"))ha.service("light","turn_off",id,null);}).show();}
@@ -576,21 +739,6 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
         appsByPackage=found;appsCache=Collections.unmodifiableList(sorted);
         return appsCache;
     }
-    private void finishAppRow(LinearLayout list,LinearLayout row,int count){
-        final View first=row.getChildAt(0),last=row.getChildAt(count-1);
-        first.setOnKeyListener((v,key,e)->{
-            if(key!=KeyEvent.KEYCODE_DPAD_LEFT&&(first!=last||key!=KeyEvent.KEYCODE_DPAD_RIGHT))return false;
-            if(e.getAction()==KeyEvent.ACTION_DOWN)last.requestFocus();
-            return true;
-        });
-        if(first!=last)last.setOnKeyListener((v,key,e)->{
-            if(key!=KeyEvent.KEYCODE_DPAD_RIGHT)return false;
-            if(e.getAction()==KeyEvent.ACTION_DOWN)first.requestFocus();
-            return true;
-        });
-        for(int p=count;p<5;p++)addWeight(row,new View(this),u(110),6);
-        list.addView(row);
-    }
     private void renderApps(){
         LinearLayout title=row();
         TextView name=label("Все приложения",36,true);
@@ -599,16 +747,16 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
         LinearLayout list=column();ScrollView scroll=new ScrollView(this);
         scroll.setFocusable(false);scroll.addView(list);
         List<App> apps=installed();LinearLayout r=row();int cur=0;
-        LinearLayout settings=tile("settings","Настройки",null,()->go("settings"),false);
-        addWeight(r,settings,u(110),6);cur++;
+        LinearLayout settings=bannerTile("settings","Настройки",null,()->go("settings"));
+        addWeight(r,settings,bannerTileHeight(false),6);cur++;
         for(App a:apps){
-            LinearLayout t=tile("apps",a.name,null,()->launch(a.pkg),false);
-            setOriginal(t,a,52);
+            LinearLayout t=bannerTile("apps",a.name,null,()->launch(a.pkg));
+            setAppBanner(t,a);
             t.setOnLongClickListener(v->{launcherDialog().setTitle(a.name).setItems(new String[]{"Закрепить в нижнем меню","О приложении"},(d,w)->{if(w==0)assignFavorite(a);else appDetails(a.pkg);}).show();return true;});
-            addWeight(r,t,u(110),6);cur++;
-            if(cur==5){finishAppRow(list,r,cur);spacer(list,10);r=row();cur=0;}
+            addWeight(r,t,bannerTileHeight(false),6);cur++;
+            if(cur==gridColumns()){finishBannerRow(list,r,cur,false);r=row();cur=0;}
         }
-        if(cur>0)finishAppRow(list,r,cur);
+        if(cur>0)finishBannerRow(list,r,cur,false);
         body.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         if(!settings.requestFocus()){
             int epoch=renderEpoch;
@@ -1066,7 +1214,8 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
     @Override public void onCommand(boolean ok,String message){if(!ok)toast(message);}
     private void refreshLive(){refreshLive(null);}
     private void refreshLive(Set<String> ids){for(LiveBinding binding:live){try{if(LauncherTiming.intersects(ids,binding.dependencies.get()))binding.update.run();}catch(Exception ignored){}}}
-    private AlertDialog.Builder launcherDialog(){return new LauncherDialog(this,scale);}
+    private AlertDialog.Builder launcherDialog(){return new LauncherDialog(this,scale,ownedDialogs::add);}
+    private void dismissOwnedDialogs(){for(AlertDialog dialog:new ArrayList<>(ownedDialogs))if(dialog!=null&&dialog.isShowing())dialog.dismiss();ownedDialogs.clear();}
     private void toast(String message){
         if(Looper.myLooper()!=Looper.getMainLooper()){ui.post(()->toast(message));return;}
         if(root==null||!foreground||isDestroyed())return;
@@ -1324,7 +1473,8 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
     }
     private void runYandex(YandexHome.Entry action){runYandex(action,null);}
     private void runYandex(YandexHome.Entry action,YandexHome.Action chosen){
-        if(!yandexEnabled()||yandexBusy)return;
+        if(!yandexEnabled())return;
+        if(yandexBusy){if(action!=null)toast("Дождитесь обновления устройства");return;}
         if(action!=null&&!yandexEntries.contains(action)){toast("Список устройств обновился. Выберите действие ещё раз.");return;}
         final int generation=yandexGeneration;
         final YandexQrLogin.Stored credential=yandexCredential();
@@ -1374,12 +1524,33 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
             prefs.edit().putStringSet(pref,selection).apply();render();
         }).show();
     }
-    private void chooseYandexAction(YandexHome.Entry e){
-        if(e.actions.isEmpty()){toast(e.details.isEmpty()?"Устройство не предоставляет управление":e.details);return;}
-        if(e.actions.size()==1){runYandex(e,e.actions.get(0));return;}
-        String[] names=new String[e.actions.size()];for(int i=0;i<names.length;i++)names[i]=e.actions.get(i).name;
-        launcherDialog().setTitle(e.name).setItems(names,(d,w)->runYandex(e,e.actions.get(w))).show();
+    private void controlYandex(YandexHome.Entry e){
+        YandexHome.Action power=e.powerAction();
+        if(power!=null){runYandex(e,power);return;}
+        chooseYandexAction(e);
     }
+    private void chooseYandexAction(YandexHome.Entry e){
+        ArrayList<String> names=new ArrayList<>();ArrayList<Runnable> actions=new ArrayList<>();
+        for(YandexHome.Action action:e.actions){
+            if(e.brightness!=null&&"brightness".equals(action.instance))continue;
+            names.add(action.name);actions.add(()->runYandex(e,action));
+        }
+        if(e.brightness!=null){
+            YandexHome.Range range=e.brightness;
+            names.add("Яркость"+(Double.isFinite(range.current)?" · "+LightControls.pretty(range.current)+"%":""));
+            actions.add(()->levelPicker("Яркость · "+e.name,range.min,range.max,range.step,range.current,"%",value->sendYandexLight(e,e.brightnessAction(value))));
+        }
+        if(!e.colorModel.isEmpty()){
+            names.add("Цвет");actions.add(()->colorPicker(e.name,e.colorH,e.colorS,e.colorV>0?e.colorV:100,(h,s,v)->sendYandexLight(e,e.colorAction(h,s,v))));
+        }
+        if(e.minKelvin>0&&e.maxKelvin>=e.minKelvin){
+            names.add("Температура белого"+(e.currentKelvin>0?" · "+e.currentKelvin+" K":""));
+            actions.add(()->levelPicker("Температура белого · "+e.name,e.minKelvin,e.maxKelvin,100,e.currentKelvin>0?e.currentKelvin:(e.minKelvin+e.maxKelvin)/2.0," K",value->sendYandexLight(e,e.temperatureAction((int)Math.round(value)))));
+        }
+        if(names.isEmpty()){toast(e.details.isEmpty()?"Устройство не предоставляет управление":e.details);return;}
+        showActions(e.name,names,actions);
+    }
+    private void sendYandexLight(YandexHome.Entry entry,YandexHome.Action action){if(action!=null)runYandex(entry,action);else toast("Команда не поддерживается устройством");}
     private void renderYandexHouse(){
         heading("Мой дом · Алиса");connection.setText(yandexStatus);if(renderYandexAuthProblem())return;
         LinearLayout tools=row();tools.addView(smartView(chip("settings","Выбрать устройства",this::chooseYandexEntries),"yandex:select",false));
@@ -1390,14 +1561,17 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
         if(yandexRoomKeys.isEmpty()){body.addView(label(yandexBusy?"Загружаем устройства…":
             prefs.contains(YandexHome.TOKEN)?chooseHome?"Выберите дом Яндекса":"Выберите устройства для этой панели.":"Подключите аккаунт в настройках «Умный дом».",22,false));return;}
         ScrollView scroll=new ScrollView(this);smartScroll=scroll;scroll.setFocusable(false);LinearLayout rows=column();scroll.addView(rows);
-        for(int r=0;r<yandexRoomKeys.size();r+=3){LinearLayout rr=row();for(int j=0;j<3&&r+j<yandexRoomKeys.size();j++){
-            final int k=r+j;String key=yandexRoomKeys.get(k);int count=0;for(YandexHome.Entry e:yandexEntries)if(yandexVisible(e)&&yandexRoomKey(e).equals(key))count++;
-            LinearLayout t=tile("door",rooms.get(key),count+" уст.",()->go("room:"+k),true);addWeight(rr,smartView(t,"yandex-room:"+key,true),u(130),6);
-        }rows.addView(rr);spacer(rows,14);}
+        for(int r=0;r<yandexRoomKeys.size();r+=gridColumns()){LinearLayout rr=row();int cells=0;
+            for(int j=0;j<gridColumns()&&r+j<yandexRoomKeys.size();j++){
+                final int k=r+j;String key=yandexRoomKeys.get(k);int count=0;for(YandexHome.Entry e:yandexEntries)if(yandexVisible(e)&&yandexRoomKey(e).equals(key))count++;
+                String name=rooms.get(key);LinearLayout t=bannerTile(roomIcon(name),name,count+" уст.",()->go("room:"+k));
+                addWeight(rr,smartView(t,"yandex-room:"+key,true),bannerTileHeight(true),6);cells++;
+            }finishBannerRow(rows,rr,cells,true);
+        }
         body.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
     }
     private Map<String,String> yandexRoomNames(){Map<String,String> rooms=new LinkedHashMap<>();if(!(yandexHomes().size()>1&&yandexHousehold().isEmpty()))for(YandexHome.Entry e:yandexEntries)if(yandexVisible(e))rooms.put(yandexRoomKey(e),e.room);return rooms;}
-    private String yandexRoomKey(YandexHome.Entry e){return e.homeId+":"+(e.kind.equals("scene")?"scenario":e.roomId);}
+    private String yandexRoomKey(YandexHome.Entry e){return e.homeId+":"+(e.kind.equals("scene")?"scenario":e.kind.equals("group")&&e.roomId.isEmpty()?"__groups__":e.roomId);}
     private Map<String,YandexHome.Entry> yandexRoomDevices(String key){Map<String,YandexHome.Entry> entries=new LinkedHashMap<>();for(YandexHome.Entry e:yandexEntries)if(yandexVisible(e)&&key.equals(yandexRoomKey(e)))entries.put(e.key(),e);return entries;}
     private void renderYandexRoom(int idx){
         if(idx<0||idx>=yandexRoomKeys.size()){go("house");return;}
@@ -1406,13 +1580,18 @@ public final class MainActivity extends Activity implements HaClient.Listener, O
         heading(title);connection.setText(yandexStatus);if(renderYandexAuthProblem())return;
         ScrollView scroll=new ScrollView(this);smartScroll=scroll;scroll.setFocusable(false);LinearLayout list=column();scroll.addView(list);
         Map<String,YandexHome.Entry> entries=yandexRoomDevices(key);
-        for(String id:ordered(new ArrayList<>(entries.keySet()),"yandex_order_devices_"+key)){YandexHome.Entry e=entries.get(id);
-            if(e.kind.equals("scene"))list.addView(smartView(chip("star",e.name,()->launcherDialog()
-                .setTitle("Запустить сценарий?").setMessage(e.name).setNegativeButton("Отмена",null)
-                .setPositiveButton("Запустить",(d,w)->runYandex(e)).show()),"yandex-device:"+id,true));
-            else {String value=(e.on==null?"":e.on?"Включено":"Выключено")+(e.details.isEmpty()?"":" · "+e.details);String icon=e.type.contains("sensor")||e.type.contains("thermostat")?"temp":e.type.contains("curtain")?"door":"light";
-                list.addView(smartView(chip(icon,e.name+(value.isEmpty()?"":" · "+value),()->chooseYandexAction(e)),"yandex-device:"+id,true));}
+        LinearLayout rr=row();int cells=0;
+        for(String id:ordered(new ArrayList<>(entries.keySet()),"yandex_order_devices_"+key)){
+            YandexHome.Entry e=entries.get(id);LinearLayout t;
+            if(e.kind.equals("scene"))t=bannerTile("star",e.name,"Сценарий",()->launcherDialog().setTitle("Запустить сценарий?").setMessage(e.name).setNegativeButton("Отмена",null).setPositiveButton("Запустить",(d,w)->runYandex(e)).show());
+            else {
+                String value=e.on==null?"":e.on?"Включено":"Выключено";if(!e.details.isEmpty())value+=(value.isEmpty()?"":" · ")+e.details;
+                String icon=e.type.contains("sensor")||e.type.contains("thermostat")?"temp":e.type.contains("curtain")?"door":"light";
+                t=bannerTile(icon,e.name,value.trim(),()->controlYandex(e));t.setOnLongClickListener(v->{rememberSmartFocus(v);chooseYandexAction(e);return true;});
+            }
+            addWeight(rr,smartView(t,"yandex-device:"+id,true),bannerTileHeight(true),6);if(++cells==gridColumns()){finishBannerRow(list,rr,cells,true);rr=row();cells=0;}
         }
+        if(cells>0)finishBannerRow(list,rr,cells,true);
         if(list.getChildCount()==0)list.addView(label("Нет доступных устройств",22,false));
         body.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         body.addView(smartView(chip("settings","Порядок устройств",()->chooseOrder("yandex_order_devices_"+key,new ArrayList<>(entries.keySet()),id->entries.get(id).name)),"yandex:order",false),new LinearLayout.LayoutParams(-1,u(58)));

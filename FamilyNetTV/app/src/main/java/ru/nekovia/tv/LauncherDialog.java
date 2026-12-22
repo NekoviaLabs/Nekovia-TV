@@ -14,9 +14,12 @@ import android.widget.ListView;
 /** Themes app-owned dialogs without replacing Android's input, list or accessibility behavior. */
 final class LauncherDialog extends AlertDialog.Builder {
     private final float scale;
+    private final java.util.function.Consumer<AlertDialog> tracker;
 
-    LauncherDialog(Context context,float scale){
+    LauncherDialog(Context context,float scale){this(context,scale,null);}
+    LauncherDialog(Context context,float scale,java.util.function.Consumer<AlertDialog> tracker){
         super(context,R.style.FamilyNetDialogTheme);
+        this.tracker=tracker;
         this.scale=Math.max(scale,context.getResources().getDisplayMetrics().density*0.72f);
     }
 
@@ -49,6 +52,7 @@ final class LauncherDialog extends AlertDialog.Builder {
 
     @Override public AlertDialog create(){
         AlertDialog dialog=super.create();
+        if(tracker!=null)tracker.accept(dialog);
         dialog.setOnShowListener(ignored->apply(dialog));
         return dialog;
     }
