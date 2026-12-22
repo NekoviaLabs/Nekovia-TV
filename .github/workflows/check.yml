@@ -55,13 +55,13 @@ jobs:
         run: bash FamilyNetTV/tools/test-r8.sh
       - name: Compile unsigned APK
         run: bash FamilyNetTV/tools/build.sh
-  publish-beta5:
+  publish-beta6:
     needs: verify
-    if: github.event_name == 'push' && github.ref == 'refs/heads/release/1.0.0-beta.5'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/release/1.0.0-beta.6'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
-    concurrency: nekovia-tv-release-1-0-0-beta-5
+    concurrency: nekovia-tv-release-1-0-0-beta-6
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-java@v5
@@ -101,8 +101,8 @@ jobs:
           DEX_COMPILER: "r8"
           KEYSTORE_B64: ${{ secrets.FAMILYNET_TV_KEYSTORE_B64 }}
           SIGNING_PASSWORD: ${{ secrets.FAMILYNET_TV_KEYSTORE_PASSWORD }}
-          VERSION_NAME: "1.0.0-beta.5"
-          VERSION_CODE: "200027"
+          VERSION_NAME: "1.0.0-beta.6"
+          VERSION_CODE: "200028"
         run: |
           set -euo pipefail
           umask 077
@@ -116,7 +116,7 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" > "$RUNNER_TEMP/signers.txt"
           grep -Fx 'Signer #1 certificate SHA-256 digest: 41ebf3742d244e448e8243e923665f8682f223636740c25484accfebe860d640' "$RUNNER_TEMP/signers.txt"
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/apk-meta.txt"
-          grep -F "package: name='ru.nekovia.tv' versionCode='200027' versionName='1.0.0-beta.5'" "$RUNNER_TEMP/apk-meta.txt"
+          grep -F "package: name='ru.nekovia.tv' versionCode='200028' versionName='1.0.0-beta.6'" "$RUNNER_TEMP/apk-meta.txt"
           grep -Fx "sdkVersion:'26'" "$RUNNER_TEMP/apk-meta.txt"
           grep -Fx "targetSdkVersion:'35'" "$RUNNER_TEMP/apk-meta.txt"
           grep -Fx "application-label:'Nekovia TV'" "$RUNNER_TEMP/apk-meta.txt"
@@ -124,7 +124,7 @@ jobs:
         run: (cd FamilyNetTV/build && sha256sum Nekovia-TV.apk > Nekovia-TV.apk.sha256)
       - uses: actions/upload-artifact@v4
         with:
-          name: Nekovia-TV-1.0.0-beta.5
+          name: Nekovia-TV-1.0.0-beta.6
           path: |
             FamilyNetTV/build/Nekovia-TV.apk
             FamilyNetTV/build/Nekovia-TV.apk.sha256
@@ -135,18 +135,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if gh release view v1.0.0-beta.5 >/dev/null 2>&1; then
+          if gh release view v1.0.0-beta.6 >/dev/null 2>&1; then
             echo "Release already exists; refusing to replace it"; exit 1
           fi
           cat > "$RUNNER_TEMP/notes.txt" <<'NOTES'
-          - Все приложения и Мой дом: единая сетка 16:9, оригинальные TV-баннеры с запасным вариантом из иконки, перенос и автоподбор размера названий, ровные незаполненные строки.
-          - Алиса: выключатели, розетки и группы определяются по поддерживаемым возможностям; короткое нажатие переключает питание при известном состоянии (без угадывания неизвестного).
-          - Удержание открывает расширенное управление: яркость, произвольные RGB/HSV и температура белого при заявленной поддержке в HAOS и Яндексе. Состояние применяется только после подтверждения пользователем.
-          - Кнопка HOME закрывает диалоги перед возвратом к главному экрану.
-          - R8, прежняя релизная подпись и исправление часов beta.4 сохранены. Автоматические тесты пройдены; реальную проверку экранов, управления и Play Protect необходимо провести на ТВ.
+          - Исправление Panel Care: фоновая перерисовка больше не сбрасывает состояние заставки, затемнения и ожидания.
+          - Команда перехода в ожидание отправляется один раз за сеанс бездействия.
+          - Проверены переходы по таймерам и многократное фоновое обновление; предыдущие функции, R8 и релизная подпись сохранены.
+          - Необходима длительная проверка на телевизоре после обновления.
 
-          Nekovia-TV-Version-Code: 200027
+          Nekovia-TV-Version-Code: 200028
           NOTES
           apk_hash="$(cut -d ' ' -f1 FamilyNetTV/build/Nekovia-TV.apk.sha256)"
           printf '\nSHA-256 (Nekovia-TV.apk): %s\n' "$apk_hash" >> "$RUNNER_TEMP/notes.txt"
-          gh release create v1.0.0-beta.5 FamilyNetTV/build/Nekovia-TV.apk FamilyNetTV/build/Nekovia-TV.apk.sha256 --target "$GITHUB_SHA" --prerelease --latest=false --title "Nekovia TV 1.0.0-beta.5" --notes-file "$RUNNER_TEMP/notes.txt"
+          gh release create v1.0.0-beta.6 FamilyNetTV/build/Nekovia-TV.apk FamilyNetTV/build/Nekovia-TV.apk.sha256 --target "$GITHUB_SHA" --prerelease --latest=false --title "Nekovia TV 1.0.0-beta.6" --notes-file "$RUNNER_TEMP/notes.txt"
