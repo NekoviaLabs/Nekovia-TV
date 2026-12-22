@@ -117,15 +117,15 @@ public final class OverlayClockService extends Service {
                 TextView text=new TextView(this);
                 text.setTextColor(Color.WHITE);
                 text.setTypeface(Typeface.create("sans-serif-light",Typeface.NORMAL));
-                text.setTextSize(OverlayClockPolicy.size(prefs.getInt(OverlayClockPolicy.SIZE,OverlayClockPolicy.DEFAULT_SIZE)));
+                text.setTextSize(OverlayClockPolicy.size(prefs.getInt(OverlayClockPolicy.SIZE,OverlayClockPolicy.compactLegacySize(prefs.getInt(OverlayClockPolicy.LEGACY_SIZE,30)))));
                 text.setShadowLayer(2f,0f,1f,Color.BLACK);
                 text.setSingleLine(true);text.setIncludeFontPadding(false);
-                int margin=Math.round(16*getResources().getDisplayMetrics().density);
-                text.setPadding(2,2,2,2);
+                int margin=Math.round(OverlayClockPolicy.MARGIN_DP*getResources().getDisplayMetrics().density);
+                text.setPadding(1,1,1,1);
                 WindowManager.LayoutParams p=new WindowManager.LayoutParams(
                     WindowManager.LayoutParams.WRAP_CONTENT,WindowManager.LayoutParams.WRAP_CONTENT,
                     WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE|WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                     PixelFormat.TRANSLUCENT);
                 int corner=OverlayClockPolicy.corner(prefs.getInt(OverlayClockPolicy.CORNER,OverlayClockPolicy.DEFAULT_CORNER));
                 int[] gravities={Gravity.TOP|Gravity.LEFT,Gravity.TOP|Gravity.RIGHT,Gravity.BOTTOM|Gravity.LEFT,Gravity.BOTTOM|Gravity.RIGHT};
